@@ -4,6 +4,8 @@ on:
   push: { branches: [main] }
   workflow_dispatch:
 permissions: { contents: read }
+# push ใหม่ยกเลิก build เก่าที่ยังไม่เสร็จ ไฟล์ใน Release จึงเป็นรุ่นล่าสุดเสมอ
+concurrency: { group: build, cancel-in-progress: true }
 jobs:
   web:
     runs-on: ubuntu-latest
