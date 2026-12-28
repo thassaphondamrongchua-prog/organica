@@ -32,9 +32,15 @@ def nodes():
 def wait_for(test, what, seconds=90):
     end = time.time() + seconds
     while time.time() < end:
-        found = [n for n in nodes() if test(n)]
+        now = nodes()
+        found = [n for n in now if test(n)]
         if found:
             return found
+        # Android แนะนำวิธีออกจากโหมดเต็มจอครั้งแรกที่เปิด ผู้เล่นต้องกดตกลงหนึ่งครั้ง
+        for n in now:
+            if n.get('text') == 'Got it':
+                shot('fullscreen-tip')
+                tap(n)
         time.sleep(2)
     shot('failed')
     print('บนจอมี:', [n.get('text') for n in nodes() if n.get('text')][:30])
@@ -76,7 +82,12 @@ v2 = version(); print('รุ่นใหม่', v2)
 assert int(v2['versionCode']) > int(v1['versionCode']), 'เลขรุ่นไม่เพิ่ม'
 start()
 wait_for(lambda n: 'Somying' in (n.get('text') or ''), 'ชื่อผู้เล่นเดิมหลังอัปเดต')
+time.sleep(2)
 shot('3-updated')
+adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
+adb('shell', 'settings', 'put', 'system', 'user_rotation', '1')
+time.sleep(5)
+shot('4-landscape')
 crash = adb('logcat', '-d', '-b', 'crash')
 assert PKG not in crash, crash
 print('ผ่าน: อัปเดตทับได้ และข้อมูลผู้เล่นยังอยู่')
