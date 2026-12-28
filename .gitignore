@@ -6,3 +6,7 @@ android/
 *.csv
 PLAN.md
 .claude/
+*.p12
+*.pem
+*.jks
+*.keystore

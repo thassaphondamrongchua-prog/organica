@@ -44,10 +44,32 @@ jobs:
       - run: npx cap add android
       - run: npx capacitor-assets generate --android
       - run: npx cap sync android
-      - run: ./gradlew assembleDebug
+      # Android ยอมให้ติดตั้งทับเมื่อเลขรุ่นเพิ่มขึ้น จึงใช้ลำดับการ build เป็นเลขรุ่น
+      - name: set version
+        env: { CODE: '${{ github.run_number }}' }
+        run: |
+          NAME=$(node -p "require('./package.json').version")
+          sed -i -E "s/versionCode( = | )[0-9]+/versionCode\1$CODE/; s/versionName( = | )\"[^\"]*\"/versionName\1\"$NAME\"/" android/app/build.gradle
+          grep -E "versionCode( = | )$CODE$" android/app/build.gradle
+          grep -E "versionName( = | )\"$NAME\"" android/app/build.gradle
+      - run: ./gradlew assembleRelease
         working-directory: android
+      # กุญแจถาวรอยู่ใน Secrets ทุกรุ่นจึงมีลายเซ็นเดียวกันและติดตั้งทับกันได้
+      - name: sign APK
+        env:
+          KEY_B64: '${{ secrets.ANDROID_KEYSTORE_B64 }}'
+          KEY_PASS: '${{ secrets.ANDROID_KEYSTORE_PASSWORD }}'
+          CERT: fe7625eb88152ab20f1cb1a1bebe4adecb70a3c336848f9b2e9cc85f2a865a42
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          (umask 077; printf %s "$KEY_B64" | base64 -d > "$RUNNER_TEMP/organica.p12")
+          "$BT/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/organica.p12" --ks-type PKCS12 --ks-key-alias organica --ks-pass env:KEY_PASS --out Organica-Android.apk aligned.apk
+          rm "$RUNNER_TEMP/organica.p12"
+          "$BT/apksigner" verify --print-certs Organica-Android.apk | tee cert.txt
+          grep -qi "$CERT" cert.txt
       - uses: actions/upload-artifact@v4
-        with: { name: Organica-Android, path: android/app/build/outputs/apk/debug/*.apk }
+        with: { name: Organica-Android, path: Organica-Android.apk }
   release:
     needs: [windows, android]
     runs-on: ubuntu-latest
@@ -56,7 +78,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: files, merge-multiple: true }
       - run: |
-          mv files/*.apk files/Organica-Android.apk
           mv files/*.exe files/Organica-Windows.exe
           gh release view "$TAG" || gh release create "$TAG" --title "Organica $TAG" --notes "Android: Organica-Android.apk / Windows: Organica-Windows.exe" --prerelease
           gh release upload "$TAG" files/Organica-* --clobber
