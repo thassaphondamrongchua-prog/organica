@@ -84,14 +84,22 @@ export function makePlayer() {
   for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.035, 6, 5), new THREE.MeshBasicMaterial({ color: '#1b1830' }), s * 0.1, 1.78, 0.285);
   // แว่นนิรภัยห้องแล็บ
   for (const s of [-1, 1]) add(new THREE.TorusGeometry(0.085, 0.018, 5, 14), trim, s * 0.1, 1.78, 0.29);
+  const lens = new THREE.MeshPhongMaterial({ transparent: true, opacity: 0.6, shininess: 120 }), glove = lam('#ffffff');
+  const goggles = add(new THREE.BoxGeometry(0.44, 0.19, 0.1), lens, 0, 1.79, 0.3); goggles.castShadow = goggles.visible = false;
   const legs = [-1, 1].map((s) => add(new THREE.BoxGeometry(0.17, 0.3, 0.26), lam('#3b2c2c'), s * 0.17, 0.1, 0.05));
-  const arm = (s) => { const p = new THREE.Group(); p.position.set(s * 0.36, 1.32, 0); g.add(p); add(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 7), robe, 0, -0.28, 0, p); add(new THREE.SphereGeometry(0.09, 7, 6), skin, 0, -0.62, 0, p); return p; };
+  const hands = [], arm = (s) => { const p = new THREE.Group(); p.position.set(s * 0.36, 1.32, 0); g.add(p); add(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 7), robe, 0, -0.28, 0, p); hands.push(add(new THREE.SphereGeometry(0.09, 7, 6), skin, 0, -0.62, 0, p)); return p; };
   const left = arm(-1), right = arm(1);
   add(new THREE.CylinderGeometry(0.035, 0.05, 1.9, 6), lam('#6b4a34'), 0, -0.45, 0.12, right);
   const tip = add(flaskGeometry(), new THREE.MeshPhongMaterial({ color: '#dff2ff', transparent: true, opacity: 0.45, shininess: 120 }), 0, 0.48, 0.12, right); tip.scale.setScalar(0.17);
   const core = add(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshBasicMaterial({ color: '#6df0cc' }), 0, 0.63, 0.12, right);
   const orbs = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 9), new THREE.MeshPhongMaterial({ shininess: 100, emissiveIntensity: 0.45 })); m.visible = false; g.add(m); return m; });
-  g.userData = { legs, left, right, core, orbs, cast: 0 };
+  g.userData = { legs, left, right, core, orbs, cast: 0, dress(gear, colorOf) {
+    // อุปกรณ์ที่สวมเห็นบนตัวละคร สีบอกหมู่ฟังก์ชันของชิ้นนั้น
+    robe.color.set(gear.coat ? '#e9eef2' : '#2f3f78'); trim.color.set(gear.coat ? colorOf(gear.coat) : '#d8a65a');
+    goggles.visible = !!gear.goggles; if (gear.goggles) lens.color.set(colorOf(gear.goggles));
+    if (gear.gloves) glove.color.set(colorOf(gear.gloves)); for (const h of hands) { h.material = gear.gloves ? glove : skin; h.scale.setScalar(gear.gloves ? 1.35 : 1); }
+    core.material.color.set(gear.wand ? colorOf(gear.wand) : '#6df0cc'); tip.scale.setScalar(gear.wand ? 0.19 + gear.wand.rar * 0.03 : 0.17);
+  } };
   return g;
 }
 

@@ -46,6 +46,10 @@ jobs:
       - run: npx cap add android
       - run: npx capacitor-assets generate --android
       - run: npx cap sync android
+      - name: full screen
+        run: |
+          test -f android/app/src/main/java/th/organica/game/MainActivity.java
+          cp native/MainActivity.java android/app/src/main/java/th/organica/game/MainActivity.java
       # Android ยอมให้ติดตั้งทับเมื่อเลขรุ่นเพิ่มขึ้น จึงใช้ลำดับการ build เป็นเลขรุ่น
       - name: set version
         env: { CODE: '${{ github.run_number }}' }

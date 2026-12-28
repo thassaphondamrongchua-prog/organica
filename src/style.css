@@ -82,6 +82,20 @@ nav button { padding: 7px 14px; min-height: 40px; border-radius: 6px; background
 .score { font-size: 1.6rem; } .score b { font-size: 2.6rem; color: #ffe2ae; margin-left: 14px; } .score small { font-size: .9rem; color: var(--mute); }
 table { width: 100%; border-collapse: collapse; font-size: .92rem; } th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #39426b; } .yes { color: #9be7cd; } .no { color: #ffb29b; }
 
+/* ผลึก อัปเกรด และกระเป๋า */
+nav button { position: relative; } nav .dot::after { content: ''; position: absolute; right: -3px; top: -3px; width: 13px; height: 13px; border-radius: 50%; background: var(--ember); border: 2px solid var(--deep); }
+.gem { width: 15px; height: 17px; vertical-align: -3px; margin-right: 4px; } .gem path { fill: var(--c); stroke: #0e132b88; stroke-width: 1.2; stroke-linejoin: round; } .gem path + path { fill: none; stroke: #ffffff66; }
+.gems { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 4px; font-size: .92rem; }
+.book article { display: flex; flex-direction: column; } .up { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: auto; padding-top: 10px; font-size: .88rem; } .up small { flex-basis: 100%; color: #ffc9b5; }
+.pips { display: inline-flex; gap: 3px; margin-left: 5px; vertical-align: 1px; } .pips i { width: 9px; height: 9px; transform: rotate(45deg); background: #39426b; } .pips .on { background: var(--brass); }
+.costs { display: flex; flex-wrap: wrap; gap: 2px 10px; } .cost { white-space: nowrap; font-weight: 600; } .cost.short { color: var(--mute); font-weight: 400; }
+.up button, .items button { min-height: 44px; padding: 6px 16px; border-radius: 6px; background: var(--brass); color: #2a1c08; font-weight: 600; } .up button:disabled { background: #39426b; color: var(--mute); cursor: default; }
+.worn, .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 10px; margin-top: 12px; }
+.worn article, .items article { display: flex; gap: 12px; min-width: 0; padding: 12px; border-radius: 6px; background: #1b2345; border-left: 5px solid var(--q); font-size: .88rem; } .worn .none { opacity: .7; }
+.worn h3, .items h3 { margin: 0; font-size: 1rem; line-height: 1.35; } .worn small, .items small { display: block; color: var(--q); } .worn .none small { color: var(--mute); } .worn span, .items span { display: block; } .items em { font-style: normal; font-weight: 600; margin-left: 4px; }
+.icon { flex: none; width: 44px; height: 44px; } .icon * { fill: color-mix(in srgb, var(--c) 45%, transparent); stroke: var(--glass); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.items p { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; } .items p button + button { background: #39426b; color: var(--glass); font-weight: 400; }
+
 /* หน้าแรก */
 #title { position: fixed; inset: 0; display: none; padding: clamp(18px, 6vh, 64px) clamp(20px, 7vw, 96px); overflow: auto; touch-action: pan-y; } .title #title { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; }
 #title::before { content: ''; position: fixed; inset: 0; z-index: -1; background: linear-gradient(75deg, #161c38f2 8%, #161c3899 38%, transparent 66%); }
@@ -107,7 +121,7 @@ label { display: block; font-size: .9rem; } .row { display: grid; grid-template-
 }
 @media (orientation: portrait) and (max-width: 700px) {
   .goal { top: 62px; max-width: 92vw; width: max-content; font-size: .84rem; } .toast { top: 112px; width: 92vw; max-width: none; }
-  nav button { padding: 6px 10px; font-size: .82rem; } .bench { width: calc(100vw - 16px); grid-template-columns: minmax(0, 1fr); } .shelf { justify-self: stretch; display: grid; } .organics { grid-template-columns: repeat(6, minmax(0, 1fr)); } .reagents { grid-template-columns: repeat(8, minmax(0, 1fr)); } .conds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  nav { gap: 6px; } nav button { padding: 6px 9px; font-size: .82rem; } .who { gap: 6px; } .bar { width: clamp(84px, 28vw, 150px); } .bench { width: calc(100vw - 16px); grid-template-columns: minmax(0, 1fr); } .shelf { justify-self: stretch; display: grid; } .organics { grid-template-columns: repeat(6, minmax(0, 1fr)); } .reagents { grid-template-columns: repeat(8, minmax(0, 1fr)); } .conds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .chem, .cond { width: auto; min-width: 0; padding-inline: 1px; } .chem[data-id] b { font-size: .58rem; letter-spacing: -.03em; } .chem small { display: none; } .cond b { font-size: .74rem; } .cond { height: 40px; }
   .sheet { padding: 20px 18px; } #title::before { background: linear-gradient(0deg, #161c38f2 40%, transparent 85%); }
 }

@@ -2,5 +2,8 @@
   "appId": "th.organica.game",
   "appName": "Organica",
   "webDir": "dist",
-  "backgroundColor": "#1d2546"
+  "backgroundColor": "#1d2546",
+  "plugins": {
+    "SystemBars": { "hidden": true, "style": "DARK", "initialViewportFitValueHint": "cover" }
+  }
 }

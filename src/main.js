@@ -11,6 +11,7 @@ import { buildWorld, height, ZONES, WORLD_R } from './world.js';
 import { makeMonster, makePlayer, animatePlayer } from './actors.js';
 import { makeFX } from './fx.js';
 import { save, load, persist, record } from './store.js';
+import { BAG_MAX, RARITY, RANK_POWER, gearTotals, powerScale, cooldownScale, rankOf, rollItem, crystalDrop, itemName } from './gear.js';
 import { sfx, unlockAudio } from './audio.js';
 import * as ui from './ui.js';
 
@@ -31,7 +32,11 @@ const cooldown = {};
 const sel = { subs: [], cond: null };
 let target = null, time = 0, playing = false, dirty = true;
 const needFor = (l) => 100 + 75 * l; // ราว 6 ตัวต่อเลเวล ให้ได้ฝึกแต่ละหมู่ซ้ำพอ
-function refreshStats(full) { P.max = 100 + 15 * (save.level - 1); P.need = needFor(save.level); if (full) P.hp = P.max; }
+let worn = gearTotals(save.gear);
+function refreshStats(full) {
+  worn = gearTotals(save.gear); avatar.userData.dress(save.gear, (i) => CLASSES[i.cls].color);
+  P.max = 100 + 15 * (save.level - 1) + worn.hp; P.hp = Math.min(P.hp, P.max); P.need = needFor(save.level); if (full) P.hp = P.max;
+}
 refreshStats(true);
 
 // ---------- มอนสเตอร์ ----------
@@ -44,7 +49,7 @@ function addMonster(type, zone, i, n, boss = false) {
   const lv = zone.level, scale = boss ? 2.6 : 0.85, el = document.createElement('div');
   el.className = 'tag'; labels.append(el);
   const g = makeMonster(type, scale); scene.add(g);
-  const m = { type, cls: MOLECULES[type].cls, zone, home, pos: home.clone(), g, el, lv, boss, scale, max: boss ? 1400 : 60 + 30 * lv, hp: 0, dmg: boss ? 20 : 5 + 2 * lv, cd: 1, yaw: 0, punch: 0, burn: 0, slow: 0, root: 0, stun: 0, weak: 0, dead: 0, wander: Math.random() * 6, form: 0 };
+  const m = { type, cls: MOLECULES[type].cls, zone, home, pos: home.clone(), g, el, lv, boss, scale, max: boss ? 2400 : 60 + 30 * lv, hp: 0, dmg: boss ? 20 : 5 + 2 * lv, cd: 1, yaw: 0, punch: 0, burn: 0, slow: 0, root: 0, stun: 0, weak: 0, dead: 0, wander: Math.random() * 6, form: 0 };
   m.hp = m.max; monsters.push(m); drawTag(m);
 }
 let off = 0;
@@ -73,6 +78,21 @@ const usable = () => SUBSTANCES.filter((s) => ui.isUnlocked(s.id));
 const randomSub = () => { const l = usable().sort((a, b) => save.stock[a.id] - save.stock[b.id]).slice(0, 6); return l[Math.floor(Math.random() * l.length)].id; };
 for (const z of ZONES) for (let i = 0; i < 6; i++) { const a = i * 1.047 + 0.4, r = z.r * 0.85; addPickup(z.x + Math.sin(a) * r, z.z + Math.cos(a) * r, SUBSTANCES[(i * 3) % 5].id, 3, true); }
 
+// กล่องอุปกรณ์ สีลำแสงบอกความหายาก
+const boxGeo = new THREE.BoxGeometry(0.7, 0.55, 0.55), beamGeo = new THREE.CylinderGeometry(0.16, 0.34, 6, 8, 1, true).translate(0, 3, 0);
+function addLoot(x, z, item) {
+  const color = RARITY[item.rar].color, m = new THREE.Mesh(boxGeo, new THREE.MeshPhongMaterial({ color, emissive: color, emissiveIntensity: 0.35, flatShading: true }));
+  m.add(new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })));
+  m.position.set(x, height(x, z) + 1, z); scene.add(m); pickups.push({ m, item, off: 0 });
+}
+function takeItem(item) {
+  sfx.found(); dirty = true;
+  if (!save.gear[item.slot]) { save.gear[item.slot] = item; refreshStats(); ui.toast(`ได้และสวม <b>${itemName(item)}</b> (${RARITY[item.rar].name})`, 'good'); }
+  else if (save.bag.length < BAG_MAX) { save.bag.push(item); save.fresh++; ui.toast(`ได้ <b>${itemName(item)}</b> (${RARITY[item.rar].name}) เปิดกระเป๋าเพื่อเทียบกับที่สวมอยู่`, 'good'); }
+  else { ui.salvage(item); ui.toast(`กระเป๋าเต็ม แยก ${itemName(item)} เป็นผลึก${CLASSES[item.cls].name}แล้ว`); }
+  persist();
+}
+
 // ---------- ผสมสาร ----------
 const on = {
   pick(id) {
@@ -83,8 +103,9 @@ const on = {
   },
   cond(id) { sel.cond = sel.cond === id ? null : id; sfx.pick(); dirty = true; },
   clear(i) { if (i < 2) sel.subs.splice(i, 1); else sel.cond = null; dirty = true; },
-  cast, book: ui.showBook, menu: () => ui.showMenu({ refresh() { dirty = true; } }),
+  cast, book: () => ui.showBook(panel), bag: () => ui.showBag(panel), menu: () => ui.showMenu({ refresh() { dirty = true; } }),
 };
+const panel = { refresh() { dirty = true; }, gear() { refreshStats(); dirty = true; } };
 ui.buildHUD(on);
 
 function nearest(range, from = P.pos, not) {
@@ -111,11 +132,12 @@ function cast() {
   }
   const { skill, recipe } = r, mult = t ? multiplier(skill, recipe, t.cls) : null, first = !save.known[skill.id];
   record({ mix: label, ok: true, skill: skill.rxn, target: t && CLASSES[t.cls].name, mult });
-  save.known[skill.id] = (save.known[skill.id] || 0) + 1;
+  save.known[skill.id] = (save.known[skill.id] || 0) + 1; delete save.practice[skill.id];
+  const rank = rankOf(save.ranks, skill.id), boost = 1 + RANK_POWER * (rank - 1);
   for (const id of recipe.in) { save.stock[id]--; if (save.stock[id] <= 0) sel.subs = sel.subs.filter((x) => x !== id); }
-  cooldown[skill.id] = time + skill.cd; P.lock = 0.45; dirty = true; sfx.cast();
-  if (skill.effect === 'shield') { P.shield = 35 + save.level * 5; fx.ring(P.pos.clone().setY(P.pos.y + 0.3), skill.color, 3); }
-  if (skill.effect === 'heal') { P.hp = Math.min(P.max, P.hp + 30 + save.level * 6); fx.bubbles(P.pos.clone().setY(P.pos.y + 1), skill.color); }
+  cooldown[skill.id] = time + skill.cd * cooldownScale(rank, worn); P.lock = 0.45; dirty = true; sfx.cast();
+  if (skill.effect === 'shield') { P.shield = (35 + save.level * 5) * boost; fx.ring(P.pos.clone().setY(P.pos.y + 0.3), skill.color, 3); }
+  if (skill.effect === 'heal') { P.hp = Math.min(P.max, P.hp + (30 + save.level * 6) * boost); fx.bubbles(P.pos.clone().setY(P.pos.y + 1), skill.color); }
   const fire = () => {
     if (t) fx.shoot(staff(), () => centre(t), skill.color, () => land(t, skill, recipe)); else fx.burst(staff(), skill.color, 40);
   };
@@ -129,7 +151,7 @@ function land(t, skill, recipe, share = 1) {
   if (t.dead) return;
   const p = centre(t);
   fx.burst(p, skill.color); if (skill.effect === 'aoe' || skill.effect === 'heal') fx.bubbles(p, skill.color);
-  hurt(t, skill.power * (1 + 0.12 * (save.level - 1)) * multiplier(skill, recipe, t.cls) * share, multiplier(skill, recipe, t.cls));
+  hurt(t, skill.power * (1 + 0.12 * (save.level - 1)) * powerScale(rankOf(save.ranks, skill.id), worn, t.cls) * multiplier(skill, recipe, t.cls) * share, multiplier(skill, recipe, t.cls));
   const e = skill.effect, k = t.boss ? 0.4 : 1;
   if (e === 'burn') t.burn = 3;
   if (e === 'slow') t.slow = 4 * k;
@@ -167,6 +189,12 @@ function die(m) {
   save.kills[m.cls] = (save.kills[m.cls] || 0) + 1;
   if (save.kills[m.cls] === 3) monsters.forEach((x) => x.cls === m.cls && drawTag(x));
   for (let i = 0; i < (m.boss ? 6 : 1); i++) addPickup(m.pos.x + (Math.random() - 0.5) * 2 * m.scale, m.pos.z + (Math.random() - 0.5) * 2 * m.scale, randomSub(), 4, false);
+  // ผลึกบอกชื่อหมู่ เป็นการเฉลยว่าโมเลกุลที่เพิ่งล้มคือหมู่อะไร
+  const none = Object.values(save.crystals).every((x) => !x), n = crystalDrop(m.boss, m.lv), s = screen(centre(m));
+  for (const c of m.boss ? BOSS_FORMS.map((f) => MOLECULES[f].cls) : [m.cls]) save.crystals[c] += n;
+  if (s.front) ui.floatText(s.x, s.y - 30, `+${n} ผลึก${m.boss ? 'ทุกหมู่ของไคเมรา' : CLASSES[m.cls].name}`, 'gain');
+  if (none) ui.toast(`ได้ผลึก${CLASSES[m.cls].name} ใช้อัปเกรดปฏิกิริยาที่มี${CLASSES[m.cls].name}เป็นสารตั้งต้นในสมุด`, 'good');
+  for (let i = 0; i < (m.boss ? 2 : 1); i++) { const item = rollItem(m.boss ? MOLECULES[BOSS_FORMS[Math.floor(Math.random() * 4)]].cls : m.cls, m.lv, m.boss); if (item) addLoot(m.pos.x + i * 2 - 0.5, m.pos.z + 1, item); }
   gainXP(m.boss ? 400 : 18 + 12 * m.lv);
   if (m.boss) { save.bossDown = true; ui.toast('ล้มไคเมราได้แล้ว! เปิดเมนูเพื่อทำแบบทดสอบหลังเรียน', 'good'); }
   persist();
@@ -183,6 +211,7 @@ function gainXP(n) {
 }
 function wound(n) {
   if (P.dead) return;
+  n *= 1 - worn.guard / 100;
   if (P.shield > 0) { const a = Math.min(P.shield, n); P.shield -= a; n -= a; }
   P.hp -= n; P.hurtAt = time; sfx.hurt(); document.body.classList.remove('ouch'); void document.body.offsetWidth; document.body.classList.add('ouch');
   if (P.hp <= 0) { P.hp = 0; P.dead = 2.5; ui.toast('หมดแรง กำลังกลับไปพักที่ลานน้ำพุ ของที่เก็บไว้ยังอยู่ครบ', 'bad'); }
@@ -199,6 +228,8 @@ addEventListener('keydown', (e) => {
   const k = codeKey(e); unlockAudio();
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cast(); }
   else if (e.code === 'Tab') { e.preventDefault(); target = nearest(20, P.pos, target) || target; }
+  else if (e.code === 'KeyB') on.bag();
+  else if (e.code === 'KeyJ') on.book();
   else if (e.code === 'Backspace') { sel.subs = []; sel.cond = null; dirty = true; }
   else if (hot[k] && !e.repeat) hot[k]();
   else keys.add(e.code);
@@ -297,6 +328,7 @@ function goal() {
   if (save.bossDown) return save.post ? ['ฝึกต่อได้ตามใจ หรือตามหาปฏิกิริยาที่ยังขาดในสมุด', null] : ['เปิดเมนูแล้วทำแบบทดสอบหลังเรียน', null];
   const z = [...ZONES].reverse().find((s) => s.level <= save.level), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z);
   if (!Object.keys(save.known).length && d < z.r + 4) return [`โพรพีนมีพันธะคู่ C=C ลองผสม ${sub('CH2=CH2')} + ${sub('Br2')} ที่อุณหภูมิห้อง`, null];
+  if (!Object.keys(save.ranks).length && ui.upgradeReady()) return ['ผลึกพอแล้ว เปิด <b>สมุด</b> ตอบคำถามเพื่ออัปเกรดสกิลแรก', null];
   const task = { hydro: 'อ่านพันธะ C–C และ C=C แล้วเลือกปฏิกิริยา', alcohol: 'หาสารที่ดึง H ออกจากหมู่ –OH', acid: 'หาปฏิกิริยาที่ใช้หมู่ –COOH', ester: 'แยกหมู่ –COO– ออกจากกัน และจับเอมีนให้ได้', boss: 'สู้ไคเมราที่เปลี่ยนหมู่ฟังก์ชันได้ 4 ร่าง' }[z.id];
   if (d < z.r + 2) return [`<b>${z.name}</b> ${task}`, null];
   return [`ไปที่ <b>${z.name}</b> อีก ${Math.max(1, Math.round(d - z.r))} ม.`, Math.atan2(z.x - P.pos.x, z.z - P.pos.z)];
@@ -319,6 +351,7 @@ function tick(now) {
       if (p.off > 0) { p.off -= dt; if (p.off <= 0) { p.id = randomSub(); p.m.material.color.set(SUB[p.id].color); p.m.material.emissive.set(SUB[p.id].color); p.m.visible = true; } continue; }
       p.m.rotation.y = time * 1.5; p.m.position.y = height(p.m.position.x, p.m.position.z) + 1 + Math.sin(time * 2 + i) * 0.18;
       if (Math.hypot(p.m.position.x - P.pos.x, p.m.position.z - P.pos.z) < 1.7) {
+        if (p.item) { scene.remove(p.m); p.m.material.dispose(); p.m.children[0].material.dispose(); pickups.splice(i, 1); takeItem(p.item); continue; }
         save.stock[p.id] = Math.min(99, save.stock[p.id] + p.n); sfx.gain(); dirty = true;
         const s = screen(p.m.position); ui.floatText(s.x, s.y, `+${p.n} ${SUB[p.id].name}`, 'gain');
         if (p.home) { p.off = 25; p.m.visible = false; } else { scene.remove(p.m); p.m.material.dispose(); pickups.splice(i, 1); }
@@ -362,7 +395,7 @@ function tick(now) {
       benchT = 0.1; dirty = false;
       const r = mix(...[sel.subs[0], sel.subs[1], sel.cond]), known = r.ok && save.known[r.skill.id];
       ui.drawBench(sel, known ? r.skill.name : '', r.ok ? Math.max(0, (cooldown[r.skill.id] || 0) - time) : 0);
-      ui.drawStatus(P);
+      ui.drawStatus(P); ui.drawBadges();
       const [text, to] = goal(); ui.setGoal(text, to == null ? null : cam.yaw - to + Math.PI);
     }
   }
@@ -376,5 +409,5 @@ requestAnimationFrame(frame);
 ui.showTitle(() => { playing = true; cam.yaw = 0; document.body.classList.add('playing'); dirty = true; });
 
 // run(วินาที) เดินเวลาเกมเองทีละ 1/30 วินาที ใช้ทดสอบตอนหน้าต่างไม่ได้แสดงอยู่
-if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P,monsters, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer };
+if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P,monsters, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer, takeItem, addLoot, pickups, worn: () => worn, cooldown, panel, time: () => time };
 if (import.meta.env.PROD && location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
