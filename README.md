@@ -2,6 +2,14 @@
 
 เกม 3D ผสมสารเคมีอินทรีย์สู้มอนสเตอร์ สำหรับนักเรียนมัธยมปลาย
 
+## ติดตั้ง
+
+| เครื่อง | วิธี |
+|---|---|
+| iPhone / iPad | เปิด https://thassaphondamrongchua-prog.github.io/organica/ ใน Safari กดปุ่มแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" |
+| Android | ดาวน์โหลด [Organica-Android.apk](https://github.com/thassaphondamrongchua-prog/organica/releases/download/beta/Organica-Android.apk) |
+| Windows | ดาวน์โหลด [Organica-Windows.exe](https://github.com/thassaphondamrongchua-prog/organica/releases/download/beta/Organica-Windows.exe) |
+
 ## เล่น
 
 | ปุ่ม | ใช้ทำอะไร |
