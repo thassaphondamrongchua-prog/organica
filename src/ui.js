@@ -1,5 +1,6 @@
 import { SUBSTANCES, CONDITIONS, SKILLS, SKILL, SUB, COND, CLASSES, sub, equationHTML } from './chem.js';
 import { SLOTS, RARITY, BAG_MAX, MAX_RANK, RANK_POWER, RANK_HASTE, itemStats, itemName, gearTotals, upgradeCost, canPay, rankOf, makeQuestion } from './gear.js';
+import { isDone, allDone, missionTitle, missionDetail, reward, pickReview } from './missions.js';
 import { PRE, POST, TOPICS } from './quiz.js';
 import { save, persist, reset, record, toCSV } from './store.js';
 import { sfx } from './audio.js';
@@ -17,7 +18,7 @@ export function buildHUD(on) {
   $('#hud').innerHTML = `
     <section class="who"><div class="lv"></div><div class="bars"><div class="bar hp"><span></span><em></em></div><div class="bar xp"><span></span></div></div></section>
     <section class="goal"><svg class="needle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 18-6-4-6 4z"/></svg><p></p></section>
-    <nav><button id="b-book" title="สมุดปฏิกิริยาและอัปเกรดสกิล (J)">สมุด</button><button id="b-bag" title="กระเป๋าและอุปกรณ์ (B)">กระเป๋า</button><button id="b-menu">เมนู</button></nav>
+    <nav><button id="b-quest" title="ภารกิจรายวัน (M)">ภารกิจ</button><button id="b-book" title="สมุดปฏิกิริยาและอัปเกรดสกิล (J)">สมุด</button><button id="b-bag" title="กระเป๋าและอุปกรณ์ (B)">กระเป๋า</button><button id="b-menu">เมนู</button></nav>
     <div class="toast" role="status"></div>
     <section class="bench">
       <div class="rack">
@@ -41,6 +42,7 @@ export function buildHUD(on) {
   });
   $('#b-book').onclick = () => on.book();
   $('#b-bag').onclick = () => on.bag();
+  $('#b-quest').onclick = () => on.quest();
   $('#b-menu').onclick = () => on.menu();
 }
 
@@ -198,7 +200,40 @@ export function showBag(on, top = 0) {
 }
 export const salvage = (item) => { save.crystals[item.cls] += RARITY[item.rar].salvage; };
 
+// ---------- ภารกิจรายวัน ----------
+export function showMissions(on) {
+  const d = save.daily, end = allDone(d); d.seen = true; persist(); on.refresh();
+  const prize = (m) => { const r = reward(m); return r.xp ? `EXP ${r.xp}` : Object.entries(r.crystals).map(([c, n]) => `${gem(c)}${n} ผลึก${CLASSES[c].name}`).join(' '); };
+  const action = (m, i) => isDone(m) ? '<b class="yes">สำเร็จแล้ว</b>'
+    : m.kind === 'review' ? (Object.keys(save.known).length ? '<button data-review>เริ่มทบทวน</button>' : '<small>ค้นพบปฏิกิริยาแรกก่อน แล้วกลับมาทบทวน</small>')
+      : `<button data-track="${i}">${d.track === i ? 'เลิกนำทาง' : 'นำทาง'}</button>`;
+  open(`<h2>ภารกิจวันนี้</h2><p class="muted">เลือกจากหมู่ฟังก์ชันที่ยังฝึกน้อยหรือพลาดบ่อย ทำครบ 3 ข้อได้อุปกรณ์คุณภาพสูงขึ้นไป 1 ชิ้น${save.days ? ` ทำครบมาแล้ว ${save.days} วัน` : ''}</p>
+    <div class="quests">${d.list.map((m, i) => `<article class="${isDone(m) ? 'done' : ''}"><h3>${missionTitle(m)}</h3><p>${sub(missionDetail(m))}</p>
+      <div class="track" role="progressbar" aria-valuenow="${m.have}" aria-valuemax="${m.n}" aria-label="${missionTitle(m)}">${Array.from({ length: m.n }, (_, k) => `<i class="${k < m.have ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="up"><span>${m.have} / ${m.n}</span><span>${prize(m)}</span>${action(m, i)}</div></article>`).join('')}</div>
+    ${end ? '<p>ครบทุกข้อแล้ว พรุ่งนี้มีภารกิจชุดใหม่</p>' : ''}`);
+  modal.querySelectorAll('[data-track]').forEach((b) => (b.onclick = () => { const i = Number(b.dataset.track); d.track = d.track === i ? -1 : i; persist(); on.refresh(); closeModal(); }));
+  const r = $('[data-review]', modal); if (r) r.onclick = () => askReview(on);
+}
+
+function askReview(on, last) {
+  const id = pickReview(save, last), skill = SKILL[id], q = makeQuestion(id), m = save.daily.list.find((x) => x.kind === 'review');
+  open(`<div class="quiz"><h2>ทบทวน ถูกแล้ว ${m.have} จาก ${m.n} ข้อ</h2><p class="q">${sub(q.q)}</p>
+    <div class="opts">${q.o.map((o, k) => `<button data-k="${k}"><b>${'กขคง'[k]}</b><span>${sub(o)}</span></button>`).join('')}</div></div>`);
+  modal.querySelectorAll('.opts button').forEach((b) => (b.onclick = () => {
+    const chose = Number(b.dataset.k), ok = chose === q.a;
+    record({ quiz: q.q, skill: skill.rxn, review: true, ok, chose: q.o[chose] });
+    if (ok) { sfx.gain(); on.mission({ type: 'review' }); } else sfx.miss();
+    persist(); on.refresh();
+    open(`<div class="found" style="--c:${skill.color}"><p class="new">${ok ? `ตอบถูก ${m.have} จาก ${m.n} ข้อ` : 'ยังไม่ถูก อ่านสมการนี้ก่อนไปข้อถัดไป'}</p><h2>${skill.name}</h2>
+      <p class="rxn">${ok ? skill.rxn : `คำตอบคือ ${sub(q.o[q.a])}`}</p><div class="board">${equationHTML(skill, q.recipe)}</div><p>${sub(skill.lesson)}</p>
+      <button class="go">${isDone(m) ? 'กลับไปที่ภารกิจ' : 'ข้อถัดไป'}</button></div>`);
+    $('.go', modal).onclick = () => (isDone(m) ? showMissions(on) : askReview(on, id)); $('.go', modal).focus({ preventScroll: true });
+  }));
+}
+
 export function drawBadges() {
+  $('#b-quest').classList.toggle('dot', !!save.daily && !save.daily.seen);
   $('#b-book').classList.toggle('dot', upgradeReady());
   $('#b-bag').classList.toggle('dot', save.fresh > 0);
 }

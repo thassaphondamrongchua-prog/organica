@@ -12,6 +12,7 @@ import { makeMonster, makePlayer, animatePlayer } from './actors.js';
 import { makeFX } from './fx.js';
 import { save, load, persist, record } from './store.js';
 import { BAG_MAX, RARITY, RANK_POWER, gearTotals, powerScale, cooldownScale, rankOf, rollItem, crystalDrop, itemName } from './gear.js';
+import { CLASS_ZONE, today, makeDaily, progress, allDone, isDone, missionTitle, missionClass, reward } from './missions.js';
 import { sfx, unlockAudio } from './audio.js';
 import * as ui from './ui.js';
 
@@ -85,11 +86,11 @@ function addLoot(x, z, item) {
   m.add(new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })));
   m.position.set(x, height(x, z) + 1, z); scene.add(m); pickups.push({ m, item, off: 0 });
 }
-function takeItem(item) {
-  sfx.found(); dirty = true;
-  if (!save.gear[item.slot]) { save.gear[item.slot] = item; refreshStats(); ui.toast(`ได้และสวม <b>${itemName(item)}</b> (${RARITY[item.rar].name})`, 'good'); }
-  else if (save.bag.length < BAG_MAX) { save.bag.push(item); save.fresh++; ui.toast(`ได้ <b>${itemName(item)}</b> (${RARITY[item.rar].name}) เปิดกระเป๋าเพื่อเทียบกับที่สวมอยู่`, 'good'); }
-  else { ui.salvage(item); ui.toast(`กระเป๋าเต็ม แยก ${itemName(item)} เป็นผลึก${CLASSES[item.cls].name}แล้ว`); }
+function takeItem(item, tell = (text, kind) => { sfx.found(); ui.toast(text, kind); }) {
+  dirty = true;
+  if (!save.gear[item.slot]) { save.gear[item.slot] = item; refreshStats(); tell(`ได้และสวม <b>${itemName(item)}</b> (${RARITY[item.rar].name})`, 'good'); }
+  else if (save.bag.length < BAG_MAX) { save.bag.push(item); save.fresh++; tell(`ได้ <b>${itemName(item)}</b> (${RARITY[item.rar].name}) เปิดกระเป๋าเพื่อเทียบกับที่สวมอยู่`, 'good'); }
+  else { ui.salvage(item); tell(`กระเป๋าเต็ม แยก ${itemName(item)} เป็นผลึก${CLASSES[item.cls].name}แล้ว`); }
   persist();
 }
 
@@ -103,9 +104,34 @@ const on = {
   },
   cond(id) { sel.cond = sel.cond === id ? null : id; sfx.pick(); dirty = true; },
   clear(i) { if (i < 2) sel.subs.splice(i, 1); else sel.cond = null; dirty = true; },
-  cast, book: () => ui.showBook(panel), bag: () => ui.showBag(panel), menu: () => ui.showMenu({ refresh() { dirty = true; } }),
+  cast, book: () => ui.showBook(panel), bag: () => ui.showBag(panel), quest: () => { checkDay(); ui.showMissions(panel); }, menu: () => ui.showMenu({ refresh() { dirty = true; } }),
 };
-const panel = { refresh() { dirty = true; }, gear() { refreshStats(); dirty = true; } };
+// ---------- ภารกิจรายวัน ----------
+function checkDay() {
+  if (save.daily?.date === today()) return;
+  save.daily = makeDaily(save, today()); persist(); dirty = true;
+  if (playing) ui.toast('ภารกิจวันนี้มาแล้ว 3 ข้อ เปิดปุ่ม <b>ภารกิจ</b> ดูได้เลย');
+}
+function mission(event) {
+  if (!save.daily) return;
+  const done = progress(save.daily, event); dirty = true;
+  for (const m of done) {
+    const r = reward(m); for (const [c, n] of Object.entries(r.crystals)) save.crystals[c] += n;
+    if (save.daily.list[save.daily.track] === m) save.daily.track = -1;
+    record({ mission: missionTitle(m), ok: true });
+    // รอให้ผู้เล่นอ่านสมการก่อน แล้วค่อยแจ้งรางวัล
+    setTimeout(() => { sfx.found(); ui.toast(`ภารกิจสำเร็จ: ${missionTitle(m)} ได้ ${r.xp ? `EXP ${r.xp}` : Object.entries(r.crystals).map(([c, n]) => `ผลึก${CLASSES[c].name} ${n}`).join(', ')}`, 'good'); }, 1500);
+    if (r.xp) gainXP(r.xp);
+  }
+  if (done.length && allDone(save.daily)) {
+    save.days++;
+    const lv = Math.max(...ZONES.filter((z) => z.level <= save.level).map((z) => z.level)), slots = Object.keys(save.gear);
+    const item = { slot: slots[Math.floor(Math.random() * slots.length)], cls: save.daily.list[0].cls, rar: Math.random() < 0.3 ? 2 : 1, lv };
+    takeItem(item, (text) => setTimeout(() => { sfx.found(); ui.toast(`ครบทุกภารกิจวันนี้! ${text}`, 'good'); }, 5200)); // ได้ของทันที แจ้งทีหลัง
+  }
+  if (done.length) persist();
+}
+const panel = { mission, refresh() { dirty = true; }, gear() { refreshStats(); dirty = true; } };
 ui.buildHUD(on);
 
 function nearest(range, from = P.pos, not) {
@@ -133,6 +159,7 @@ function cast() {
   const { skill, recipe } = r, mult = t ? multiplier(skill, recipe, t.cls) : null, first = !save.known[skill.id];
   record({ mix: label, ok: true, skill: skill.rxn, target: t && CLASSES[t.cls].name, mult });
   save.known[skill.id] = (save.known[skill.id] || 0) + 1; delete save.practice[skill.id];
+  mission({ type: 'cast', skill: skill.id, cls: t && t.cls, mult });
   const rank = rankOf(save.ranks, skill.id), boost = 1 + RANK_POWER * (rank - 1);
   for (const id of recipe.in) { save.stock[id]--; if (save.stock[id] <= 0) sel.subs = sel.subs.filter((x) => x !== id); }
   cooldown[skill.id] = time + skill.cd * cooldownScale(rank, worn); P.lock = 0.45; dirty = true; sfx.cast();
@@ -229,6 +256,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cast(); }
   else if (e.code === 'Tab') { e.preventDefault(); target = nearest(20, P.pos, target) || target; }
   else if (e.code === 'KeyB') on.bag();
+  else if (e.code === 'KeyM') on.quest();
   else if (e.code === 'KeyJ') on.book();
   else if (e.code === 'Backspace') { sel.subs = []; sel.cond = null; dirty = true; }
   else if (hot[k] && !e.repeat) hot[k]();
@@ -325,6 +353,11 @@ function tickMonster(m, dt) {
 }
 
 function goal() {
+  const q = save.daily?.list[save.daily.track];
+  if (q && !isDone(q)) { // ภารกิจที่ผู้เล่นเลือกให้นำทาง
+    const z = ZONES.find((x) => x.id === CLASS_ZONE[missionClass(q)]), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z), t = `<b>ภารกิจ</b> ${missionTitle(q)} (${q.have}/${q.n})`;
+    return d < z.r + 2 ? [t, null] : [`${t} อีก ${Math.round(d - z.r)} ม.`, Math.atan2(z.x - P.pos.x, z.z - P.pos.z)];
+  }
   if (save.bossDown) return save.post ? ['ฝึกต่อได้ตามใจ หรือตามหาปฏิกิริยาที่ยังขาดในสมุด', null] : ['เปิดเมนูแล้วทำแบบทดสอบหลังเรียน', null];
   const z = [...ZONES].reverse().find((s) => s.level <= save.level), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z);
   if (!Object.keys(save.known).length && d < z.r + 4) return [`โพรพีนมีพันธะคู่ C=C ลองผสม ${sub('CH2=CH2')} + ${sub('Br2')} ที่อุณหภูมิห้อง`, null];
@@ -357,7 +390,7 @@ function tick(now) {
         if (p.home) { p.off = 25; p.m.visible = false; } else { scene.remove(p.m); p.m.material.dispose(); pickups.splice(i, 1); }
       }
     }
-    saveT += dt; if (saveT > 15) { saveT = 0; persist(); }
+    saveT += dt; if (saveT > 15) { saveT = 0; persist(); checkDay(); }
     // ภาพช้าเกินไปให้ลดความละเอียดเอง
     slowT = raw > 0.034 ? slowT + raw : Math.max(0, slowT - raw * 0.5);
     if (slowT > 3 && ratio > 0.7) { slowT = 0; ratio = Math.max(0.7, ratio * 0.82); renderer.setPixelRatio(ratio); resize(); }
@@ -406,8 +439,8 @@ addEventListener('resize', resize); resize();
 addEventListener('pagehide', persist);
 requestAnimationFrame(frame);
 
-ui.showTitle(() => { playing = true; cam.yaw = 0; document.body.classList.add('playing'); dirty = true; });
+ui.showTitle(() => { playing = true; cam.yaw = 0; document.body.classList.add('playing'); dirty = true; checkDay(); });
 
 // run(วินาที) เดินเวลาเกมเองทีละ 1/30 วินาที ใช้ทดสอบตอนหน้าต่างไม่ได้แสดงอยู่
-if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P,monsters, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer, takeItem, addLoot, pickups, worn: () => worn, cooldown, panel, time: () => time };
+if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P,monsters, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer, takeItem, addLoot, pickups, worn: () => worn, cooldown, panel, checkDay, time: () => time };
 if (import.meta.env.PROD && location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');

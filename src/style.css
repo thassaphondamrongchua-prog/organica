@@ -96,6 +96,9 @@ nav button { position: relative; } nav .dot::after { content: ''; position: abso
 .icon { flex: none; width: 44px; height: 44px; } .icon * { fill: color-mix(in srgb, var(--c) 45%, transparent); stroke: var(--glass); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .items p { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; } .items p button + button { background: #39426b; color: var(--glass); font-weight: 400; }
 
+.quests { display: grid; gap: 10px; margin-top: 12px; } .quests article { padding: 14px 16px; border-radius: 6px; background: #1b2345; } .quests h3 { margin: 0; } .quests p { font-size: .9rem; color: var(--mute); margin: 4px 0 10px; } .quests .done { opacity: .75; }
+.track { display: flex; gap: 4px; } .track i { flex: 1; height: 8px; border-radius: 4px; background: #39426b; } .track .on { background: var(--verdigris); }
+
 /* หน้าแรก */
 #title { position: fixed; inset: 0; display: none; padding: clamp(18px, 6vh, 64px) clamp(20px, 7vw, 96px); overflow: auto; touch-action: pan-y; } .title #title { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; }
 #title::before { content: ''; position: fixed; inset: 0; z-index: -1; background: linear-gradient(75deg, #161c38f2 8%, #161c3899 38%, transparent 66%); }
@@ -121,7 +124,7 @@ label { display: block; font-size: .9rem; } .row { display: grid; grid-template-
 }
 @media (orientation: portrait) and (max-width: 700px) {
   .goal { top: 62px; max-width: 92vw; width: max-content; font-size: .84rem; } .toast { top: 112px; width: 92vw; max-width: none; }
-  nav { gap: 6px; } nav button { padding: 6px 9px; font-size: .82rem; } .who { gap: 6px; } .bar { width: clamp(84px, 28vw, 150px); } .bench { width: calc(100vw - 16px); grid-template-columns: minmax(0, 1fr); } .shelf { justify-self: stretch; display: grid; } .organics { grid-template-columns: repeat(6, minmax(0, 1fr)); } .reagents { grid-template-columns: repeat(8, minmax(0, 1fr)); } .conds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  nav { gap: 5px; right: 8px; } nav button { padding: 6px 7px; font-size: .8rem; } .who { left: 8px; gap: 5px; } .lv { min-width: 46px; padding: 7px 4px; font-size: .88rem; } .bar { width: clamp(64px, 23vw, 150px); } .bench { width: calc(100vw - 16px); grid-template-columns: minmax(0, 1fr); } .shelf { justify-self: stretch; display: grid; } .organics { grid-template-columns: repeat(6, minmax(0, 1fr)); } .reagents { grid-template-columns: repeat(8, minmax(0, 1fr)); } .conds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .chem, .cond { width: auto; min-width: 0; padding-inline: 1px; } .chem[data-id] b { font-size: .58rem; letter-spacing: -.03em; } .chem small { display: none; } .cond b { font-size: .74rem; } .cond { height: 40px; }
   .sheet { padding: 20px 18px; } #title::before { background: linear-gradient(0deg, #161c38f2 40%, transparent 85%); }
 }

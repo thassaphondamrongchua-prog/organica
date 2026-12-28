@@ -1,10 +1,10 @@
 {
   "name": "organica",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Organic chemistry spell-mixing game",
   "main": "electron/main.cjs",
   "scripts": {
-    "test": "node --test tests/chem.test.js tests/gear.test.js",
+    "test": "node --test tests/chem.test.js tests/gear.test.js tests/missions.test.js",
     "dev": "vite",
     "build": "vite build",
     "icons": "node scripts/icons.js",
