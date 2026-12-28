@@ -1,0 +1,211 @@
+import { SUBSTANCES, CONDITIONS, SKILLS, SUB, COND, CLASSES, sub, equationHTML } from './chem.js';
+import { PRE, POST, TOPICS } from './quiz.js';
+import { save, persist, reset, toCSV } from './store.js';
+import { sfx } from './audio.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const TITLE = 'Organica';
+
+const flaskSVG = `<svg viewBox="0 0 48 60" aria-hidden="true"><path class="liq" d="M7 36a17 17 0 1 0 34 0z"/><path class="gl" d="M18 3h12M20 4v16a17 17 0 1 0 8 0V4"/></svg>`;
+const burnerSVG = `<svg viewBox="0 0 48 60" aria-hidden="true"><path class="liq" d="M24 4c8 9 11 14 11 20a11 11 0 0 1-22 0c0-6 5-9 6-14 2 2 3 4 3 7 2-3 3-7 2-13z"/><path class="gl" d="M19 38h10v12h-10zM12 56h24M24 50v6"/></svg>`;
+
+export function buildHUD(on) {
+  const chem = (s) => `<button class="chem" data-id="${s.id}" style="--c:${s.color}" title="${s.name}"><kbd>${s.key.toUpperCase()}</kbd><b>${sub(s.formula)}</b><small>${s.short || s.name}</small><i></i></button>`;
+  const cond = (s) => `<button class="chem cond" data-cond="${s.id}" style="--c:${s.color}" title="${s.name}"><kbd>${s.key}</kbd><b>${sub(s.short)}</b></button>`;
+  $('#hud').innerHTML = `
+    <section class="who"><div class="lv"></div><div class="bars"><div class="bar hp"><span></span><em></em></div><div class="bar xp"><span></span></div></div></section>
+    <section class="goal"><svg class="needle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 18-6-4-6 4z"/></svg><p></p></section>
+    <nav><button id="b-book">สมุดปฏิกิริยา</button><button id="b-menu">เมนู</button></nav>
+    <div class="toast" role="status"></div>
+    <section class="bench">
+      <div class="rack">
+        <button class="slot" data-slot="0">${flaskSVG}<span></span></button>
+        <button class="slot" data-slot="1">${flaskSVG}<span></span></button>
+        <button class="slot burner" data-slot="2">${burnerSVG}<span></span></button>
+        <button class="mix"><b>ผสม</b><small></small></button>
+      </div>
+      <div class="shelf organics">${SUBSTANCES.filter((s) => s.cls).map(chem).join('')}</div>
+      <div class="shelf reagents">${SUBSTANCES.filter((s) => !s.cls).map(chem).join('')}</div>
+      <div class="shelf conds">${CONDITIONS.map(cond).join('')}</div>
+    </section>
+    <div class="stick"><i></i></div>`;
+  $('.bench').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    b.blur();
+    if (b.dataset.id) on.pick(b.dataset.id);
+    else if (b.dataset.cond) on.cond(b.dataset.cond);
+    else if (b.dataset.slot) on.clear(Number(b.dataset.slot));
+    else on.cast();
+  });
+  $('#b-book').onclick = () => on.book();
+  $('#b-menu').onclick = () => on.menu();
+}
+
+const unlocked = (s) => save.settings.unlockAll || save.level >= s.level;
+export const isUnlocked = (id) => unlocked(SUB[id]);
+
+export function drawBench(sel, preview, cdLeft) {
+  for (const b of document.querySelectorAll('.chem[data-id]')) {
+    const s = SUB[b.dataset.id], ok = unlocked(s), n = save.stock[s.id];
+    b.disabled = !ok || n <= 0;
+    b.classList.toggle('locked', !ok);
+    b.classList.toggle('on', sel.subs.includes(s.id));
+    b.lastElementChild.textContent = ok ? n : `Lv${s.level}`;
+  }
+  for (const b of document.querySelectorAll('.chem[data-cond]')) b.classList.toggle('on', sel.cond === b.dataset.cond);
+  document.querySelectorAll('.slot').forEach((b, i) => {
+    const x = i < 2 ? SUB[sel.subs[i]] : COND[sel.cond];
+    b.classList.toggle('full', !!x);
+    b.style.setProperty('--c', x ? x.color : 'transparent');
+    b.lastElementChild.innerHTML = x ? sub(i < 2 ? x.formula : x.short) : i < 2 ? 'สาร' : 'ภาวะ';
+    b.setAttribute('aria-label', x ? `เอา ${x.name} ออก` : i < 2 ? 'ช่องใส่สาร' : 'ช่องใส่ภาวะ');
+  });
+  const mix = $('.mix');
+  mix.classList.toggle('ready', sel.subs.length === 2 && !!sel.cond && cdLeft <= 0);
+  mix.lastElementChild.textContent = cdLeft > 0 ? `รอ ${cdLeft.toFixed(1)} วิ` : preview || '';
+}
+
+export function drawStatus(p) {
+  $('.lv').textContent = `Lv ${save.level}`;
+  $('.hp span').style.width = `${(p.hp / p.max) * 100}%`;
+  $('.hp em').textContent = `${Math.ceil(p.hp)} / ${p.max}`;
+  $('.xp span').style.width = `${Math.min(100, (save.xp / p.need) * 100)}%`;
+}
+export function setGoal(html, angle) {
+  const p = $('.goal p'); if (p.innerHTML !== html) p.innerHTML = html;
+  const n = $('.needle'); n.style.display = angle == null ? 'none' : ''; if (angle != null) n.style.transform = `rotate(${angle}rad)`;
+}
+let toastT;
+export function toast(html, kind = '') {
+  const t = $('.toast'); t.innerHTML = html; t.className = `toast show ${kind}`;
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), kind === 'bad' ? 4800 : 3400);
+}
+
+export function floatText(x, y, text, kind) {
+  const el = document.createElement('div'); el.className = `float ${kind}`; el.textContent = text;
+  el.style.left = `${x}px`; el.style.top = `${y}px`;
+  $('#labels').append(el); setTimeout(() => el.remove(), 1100);
+}
+
+// ---------- หน้าต่าง ----------
+const modal = $('#modal');
+let onClose = null;
+export const isOpen = () => modal.classList.contains('open') || document.body.classList.contains('title');
+function open(html, { close = true, wide = false, after } = {}) {
+  modal.innerHTML = `<div class="sheet ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" tabindex="-1">${close ? '<button class="x" aria-label="ปิด">✕</button>' : ''}${html}</div>`;
+  modal.classList.add('open'); onClose = after || null;
+  modal.dataset.close = close ? '1' : '';
+  if (close) $('.x', modal).onclick = closeModal;
+  $('.sheet', modal).focus({ preventScroll: true });
+}
+export function closeModal() {
+  modal.classList.remove('open'); modal.innerHTML = '';
+  const f = onClose; onClose = null; f && f();
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal.dataset.close && modal.classList.contains('open')) closeModal(); });
+
+export function showDiscovery(skill, recipe, after) {
+  sfx.found();
+  open(`<div class="found" style="--c:${skill.color}">
+      <p class="new">ค้นพบปฏิกิริยาใหม่</p><h2>${skill.name}</h2><p class="rxn">${skill.rxn}</p>
+      <div class="board">${equationHTML(skill, recipe)}</div>
+      <p>${sub(skill.lesson)}</p>
+      <button class="go">บันทึกลงสมุดแล้วสู้ต่อ</button></div>`, { after });
+  $('.go', modal).onclick = closeModal; $('.go', modal).focus({ preventScroll: true });
+}
+
+export function showBook() {
+  const n = SKILLS.filter((s) => save.known[s.id]).length;
+  open(`<h2>สมุดปฏิกิริยา</h2><p class="muted">ค้นพบแล้ว ${n} จาก ${SKILLS.length} ปฏิกิริยา สกิลแรงเป็น 2 เท่าเมื่อหมู่ฟังก์ชันของมอนสเตอร์เป็นสารตั้งต้น และแรงครึ่งเดียวเมื่อเป็นผลิตภัณฑ์</p>
+    <div class="book">${SKILLS.map((s) => save.known[s.id]
+      ? `<article style="--c:${s.color}"><h3>${s.name}<small>${s.rxn}</small></h3><div class="board">${equationHTML(s, s.recipes[0])}</div><p>${sub(s.lesson)}</p>
+         <p class="muted">แพ้ทาง: ${[...new Set(s.recipes.flatMap((r) => r.in.map((i) => SUB[i].cls)).filter(Boolean))].map((c) => CLASSES[c].name).join(', ')} | ใช้สำเร็จ ${save.known[s.id]} ครั้ง</p></article>`
+      : `<article class="unknown"><h3>ยังไม่ค้นพบ</h3><p>${sub(s.hint)}</p></article>`).join('')}</div>`, { wide: true });
+}
+
+export function showMenu(on) {
+  const s = save.student, score = (x) => (x ? `${x.score} / ${TOPICS.length}` : 'ยังไม่ได้ทำ');
+  open(`<h2>เมนู</h2>
+    <dl class="info"><dt>ผู้เล่น</dt><dd>${s ? `${esc(s.nick)} ห้อง ${esc(s.room)} เลขที่ ${esc(s.no)}` : 'ยังไม่ระบุ'}</dd>
+      <dt>แบบทดสอบก่อนเรียน</dt><dd>${score(save.pre)}</dd><dt>แบบทดสอบหลังเรียน</dt><dd>${score(save.post)}</dd></dl>
+    <div class="stack">
+      ${save.pre ? '' : '<button data-a="pre">ทำแบบทดสอบก่อนเรียน</button>'}
+      ${save.post ? '<button data-a="result">ดูผลก่อน–หลังเรียน</button>' : '<button data-a="post">ทำแบบทดสอบหลังเรียน</button>'}
+      <button data-a="csv">ส่งออกผลเป็นไฟล์ CSV</button></div>
+    <h3>สำหรับครู</h3>
+    <label class="check"><input type="checkbox" id="o-all" ${save.settings.unlockAll ? 'checked' : ''}> ปลดล็อกสารทุกตัว (ใช้สาธิต)</label>
+    <label class="check"><input type="checkbox" id="o-snd" ${save.settings.sound ? 'checked' : ''}> เปิดเสียง</label>
+    <button class="danger" data-a="reset">ล้างข้อมูลผู้เล่นในเครื่องนี้</button>`);
+  $('#o-all').onchange = (e) => { save.settings.unlockAll = e.target.checked; persist(); on.refresh(); };
+  $('#o-snd').onchange = (e) => { save.settings.sound = e.target.checked; persist(); };
+  modal.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => {
+    const a = b.dataset.a;
+    if (a === 'pre' || a === 'post') { onClose = null; runQuiz(a, () => {}); }
+    if (a === 'result') showResult();
+    if (a === 'csv') exportCSV();
+    if (a === 'reset') {
+      if (b.dataset.sure) { reset(); location.reload(); } else { b.dataset.sure = '1'; b.textContent = 'กดอีกครั้งเพื่อล้างคะแนนและความคืบหน้าทั้งหมด'; }
+    }
+  }));
+}
+
+async function exportCSV() {
+  const s = save.student || {}, name = `organica_${[s.room, s.no].filter(Boolean).join('-').replace(/[^\wก-๙.-]/g, '-') || 'player'}.csv`;
+  const file = new File([toCSV()], name, { type: 'text/csv' });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---------- แบบทดสอบ ----------
+export function runQuiz(kind, done) {
+  const set = kind === 'pre' ? PRE : POST, picks = [];
+  const step = () => {
+    const i = picks.length, it = set[i];
+    open(`<div class="quiz"><div class="dots" aria-label="ข้อ ${i + 1} จาก ${set.length}">${set.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'now' : ''}"></i>`).join('')}</div>
+      <h2>${kind === 'pre' ? 'แบบทดสอบก่อนเรียน' : 'แบบทดสอบหลังเรียน'}</h2>
+      <p class="q">${i + 1}. ${sub(it.q)}</p>
+      <div class="opts">${it.o.map((o, k) => `<button data-k="${k}"><b>${'กขคง'[k]}</b><span>${sub(o)}</span></button>`).join('')}</div>
+      ${kind === 'pre' && i === 0 ? '<p class="muted">ยังไม่เคยเรียนก็ไม่เป็นไร เลือกข้อที่คิดว่าใช่ ผลนี้ใช้เทียบกับหลังเล่นเท่านั้น</p>' : ''}</div>`, { close: false });
+    modal.querySelectorAll('.opts button').forEach((b) => (b.onclick = () => {
+      picks.push(Number(b.dataset.k)); sfx.pick();
+      if (picks.length < set.length) return step();
+      const right = set.map((x, k) => x.a === picks[k]);
+      save[kind] = { t: new Date().toISOString(), picks, right, score: right.filter(Boolean).length };
+      persist();
+      if (kind === 'post') return showResult(done);
+      open(`<h2>บันทึกคำตอบแล้ว</h2><p>ได้ ${save.pre.score} จาก ${set.length} คะแนน หลังเล่นแล้วจะมีข้อสอบอีกชุดที่วัดเรื่องเดียวกัน เพื่อดูว่าเก่งขึ้นตรงไหน</p><button class="go">เข้าสู่สถาบัน</button>`, { close: false, after: done });
+      $('.go', modal).onclick = closeModal;
+    }));
+  };
+  step();
+}
+
+export function showResult(after) {
+  const { pre, post } = save, max = TOPICS.length, mark = (s, i) => (s ? `<td class="${s.right[i] ? 'yes' : 'no'}">${s.right[i] ? 'ถูก' : 'ผิด'}</td>` : '<td>–</td>');
+  open(`<h2>ผลก่อนและหลังเรียน</h2>
+    <p class="score">${pre ? pre.score : '–'} <small>ก่อน</small> <b>${post.score}</b> <small>หลัง จาก ${max}</small></p>
+    <table><thead><tr><th>เรื่อง</th><th>ก่อน</th><th>หลัง</th></tr></thead><tbody>${TOPICS.map((t, i) => `<tr><td>${t}</td>${mark(pre, i)}${mark(post, i)}</tr>`).join('')}</tbody></table>
+    <button class="go">ส่งออกผลเป็นไฟล์ CSV</button>`, { after });
+  $('.go', modal).onclick = exportCSV;
+}
+
+// ---------- หน้าแรก ----------
+export function showTitle(start) {
+  document.body.classList.add('title');
+  const s = save.student, el = $('#title');
+  el.innerHTML = `<h1>${TITLE}</h1><p class="tag">สถาบันเวทเคมีอินทรีย์</p>
+    <form>${s ? `<p>ยินดีต้อนรับกลับ ${esc(s.nick)}</p>` : `
+      <div class="row"><label>ห้อง<input name="room" required maxlength="10" placeholder="6/1"></label><label>เลขที่<input name="no" required maxlength="4" inputmode="numeric" placeholder="12"></label></div>
+      <label>ชื่อเล่น<input name="nick" required maxlength="20" autocomplete="off"></label>`}
+      <button class="go">${s ? 'เล่นต่อ' : 'เริ่มเรียน'}</button></form>`;
+  $('form', el).onsubmit = (e) => {
+    e.preventDefault();
+    if (!s) { save.student = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim()])); persist(); }
+    document.body.classList.remove('title'); el.innerHTML = '';
+    if (save.pre) start(); else runQuiz('pre', start);
+  };
+}

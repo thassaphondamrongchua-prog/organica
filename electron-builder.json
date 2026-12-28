@@ -1,0 +1,9 @@
+{
+  "appId": "th.organica.game",
+  "productName": "Organica",
+  "directories": { "output": "release", "buildResources": "build" },
+  "files": ["dist/**", "electron/**", "package.json"],
+  "electronLanguages": ["en-US", "th"],
+  "win": { "target": ["nsis"], "icon": "build/icon.ico", "artifactName": "Organica-Setup-${version}.${ext}" },
+  "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": "always", "shortcutName": "Organica" }
+}

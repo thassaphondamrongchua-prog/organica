@@ -1,0 +1,63 @@
+# ทุกครั้งที่ push เข้า main: ตรวจเคมี แล้วสร้างเว็บ (iPhone/iPad), ตัวติดตั้ง Windows และ APK
+name: build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+      - id: deploy
+        uses: actions/deploy-pages@v4
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run win
+      - uses: actions/upload-artifact@v4
+        with: { name: Organica-Windows, path: release/*.exe }
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save @capacitor/core@9 @capacitor/cli@9 @capacitor/android@9 @capacitor/assets
+      - run: npx cap add android
+      - run: npx capacitor-assets generate --android
+      - run: npx cap sync android
+      - run: ./gradlew assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with: { name: Organica-Android, path: android/app/build/outputs/apk/debug/*.apk }
+  release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: |
+          mv files/*.apk files/Organica-Android.apk
+          mv files/*.exe files/Organica-Windows.exe
+          gh release view "$TAG" || gh release create "$TAG" --title "Organica $TAG" --notes "Android: Organica-Android.apk / Windows: Organica-Windows.exe" --prerelease
+          gh release upload "$TAG" files/Organica-* --clobber
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', TAG: beta }

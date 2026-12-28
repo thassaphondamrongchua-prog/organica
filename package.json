@@ -1,0 +1,25 @@
+{
+  "name": "organica",
+  "version": "0.1.0",
+  "description": "Organic chemistry spell-mixing game",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "test": "node --test tests/",
+    "dev": "vite",
+    "build": "vite build",
+    "icons": "node scripts/icons.js",
+    "win": "vite build && electron-builder --win --publish never"
+  },
+  "author": "Organica",
+  "license": "UNLICENSED",
+  "type": "module",
+  "devDependencies": {
+    "@fontsource/charm": "^6.0.1",
+    "@fontsource/ibm-plex-sans-thai": "^6.0.0",
+    "three": "^0.188.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "sharp": "^0.35.6",
+    "vite": "^8.4.6"
+  }
+}
