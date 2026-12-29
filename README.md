@@ -21,7 +21,18 @@
 | Space | ผสม |
 | Tab หรือคลิก | เปลี่ยนเป้าหมาย |
 | Backspace | ล้างขวด |
+| E หรือ Enter | คุยกับ NPC อ่านกระดานเควส เปิดประตู (มือถือ: แตะปุ่มที่ขึ้นบนจอ) |
+| H | กลับโรงเตี๊ยม |
 | M / J / B | เปิดภารกิจ / สมุดปฏิกิริยา / กระเป๋า |
+
+## โรงเตี๊ยมและเควส
+
+เกมเริ่มที่โรงเตี๊ยมขวดก้นกลมในปราสาทสถาบัน รับเควสแล้วฉากเปลี่ยนไปยังเขตของเควสนั้น ทำครบแล้วกลับมาส่งกับคนที่ให้เควส
+
+- มี 12 เควส: 11 เควสฝึกปฏิกิริยาละหนึ่งเควส และเควสปิดท้ายคือไคเมราสี่หมู่ฟังก์ชัน
+- NPC ตั้งชื่อตามคำนำหน้าจำนวนคาร์บอนของ IUPAC ได้แก่ เมทัส (1) เอทิลา (2) โพรพา (3) และบิวทัน (4)
+- เอทิลาถามทบทวนได้ทุกเมื่อ โพรพาดูแลอุปกรณ์และสกิล บิวทันบอกร่องรอยของปฏิกิริยาที่ยังไม่พบ
+- ทำเควสซ้ำเพื่อฝึกได้ การรับและส่งเควสทุกครั้งอยู่ในไฟล์ CSV
 
 ## อุปกรณ์และการอัปเกรดสกิล
 
@@ -49,12 +60,23 @@ npm run icons    สร้างไอคอนทุกขนาดจาก as
 npm run win      สร้างตัวติดตั้ง Windows ในโฟลเดอร์ release
 ```
 
-`src/chem.js` สารและปฏิกิริยา, `src/gear.js` อุปกรณ์และคำถามอัปเกรด, `src/missions.js` ภารกิจรายวัน, `src/quiz.js` ข้อสอบ, `src/world.js` ฉาก, `src/actors.js` ตัวละครและโมเลกุล, `src/main.js` ระบบเกม, `src/ui.js` หน้าจอ
+`src/chem.js` สารและปฏิกิริยา, `src/gear.js` อุปกรณ์และคำถามอัปเกรด, `src/missions.js` ภารกิจรายวัน, `src/quests.js` เควสและ NPC, `src/quiz.js` ข้อสอบ, `src/tavern.js` โรงเตี๊ยม, `src/world.js` ทุ่ง, `src/people.js` ตัวละครคน, `src/actors.js` ผู้เล่นและโมเลกุล, `src/main.js` ระบบเกม, `src/ui.js` หน้าจอ
+
+### สร้างโมเดลใหม่
+
+ใช้ Blender 5.3 และชุดโมเดลฟรี 6 ชุดของ Quaternius (แตกไฟล์ไว้โฟลเดอร์ละชุด) ไฟล์ใน `public/models` สร้างจากคำสั่งนี้
+
+```
+blender -b --factory-startup -P scripts/models/people.py -- <ชุดโมเดล> <ปลายทาง>
+blender -b --factory-startup -P scripts/models/tavern.py -- <ชุดโมเดล> <ปลายทาง> 56
+node scripts/models/pack.js <ชุดโมเดล> <ปลายทาง>
+```
 
 ## ที่มาของส่วนประกอบ
 
-โมเดล ฉาก ไอคอน และเสียงสร้างขึ้นใหม่ด้วยโค้ดในโปรเจกต์นี้ โดยใช้ AI (Claude) ช่วยพัฒนา ส่วนที่มาจากภายนอก:
+ระบบเกม เนื้อหาเคมี มอนสเตอร์โมเลกุล การจัดฉาก ไอคอน และเสียงสร้างขึ้นใหม่ในโปรเจกต์นี้ โดยใช้ AI (Claude) ช่วยพัฒนา ส่วนที่มาจากภายนอก:
 
+- โมเดลคน เสื้อผ้า ท่าทาง เครื่องเรือน ชิ้นส่วนอาคาร และลายผิว โดย [Quaternius](https://quaternius.com) สัญญา CC0 1.0: [Modular Character Outfits](https://quaternius.itch.io/modular-character-outfits-fantasy), [Universal Base Characters](https://quaternius.itch.io/universal-base-characters), [Universal Animation Library](https://quaternius.itch.io/universal-animation-library) และ [ชุดที่ 2](https://quaternius.itch.io/universal-animation-library-2), [Fantasy Props](https://quaternius.itch.io/fantasy-props-megakit), [Medieval Village](https://quaternius.itch.io/medieval-village-megakit)
 - [three.js](https://threejs.org) สัญญา MIT
 - ฟอนต์ Charm และ IBM Plex Sans Thai สัญญา SIL Open Font License 1.1
 - [Electron](https://www.electronjs.org) สัญญา MIT

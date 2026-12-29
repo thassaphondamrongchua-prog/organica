@@ -12,6 +12,7 @@ const fresh = () => ({
   ranks: {}, practice: {}, bag: [], fresh: 0,
   crystals: Object.fromEntries(Object.keys(CLASSES).map((c) => [c, 0])),
   gear: Object.fromEntries(Object.keys(SLOTS).map((s) => [s, null])),
+  quest: null, quests: {}, met: {}, look: 'f', // เควสที่ถืออยู่ เควสที่ส่งแล้ว และตัวละคร (f หญิง, m ชาย)
   daily: null, days: 0, // ภารกิจของวันนี้ และจำนวนวันที่ทำครบ
   settings: { sound: true, unlockAll: false },
 });
@@ -54,7 +55,7 @@ export function toCSV() {
     if (!set) continue;
     set.right.forEach((r, i) => rows.push([...who, label, when(set.t), `${i + 1}. ${TOPICS[i]}`, r ? 1 : 0, `ตอบ ${'กขคง'[set.picks[i]]}`]));
   }
-  for (const e of save.log) rows.push(e.mission ? [...who, 'ภารกิจรายวัน', when(e.t), e.mission, 1, 'สำเร็จ']
+  for (const e of save.log) rows.push(e.quest ? [...who, 'เควส', when(e.t), e.quest, 1, e.step] : e.mission ? [...who, 'ภารกิจรายวัน', when(e.t), e.mission, 1, 'สำเร็จ']
     : e.quiz ? [...who, e.review ? 'คำถามทบทวน' : 'คำถามอัปเกรด', when(e.t), `${e.skill}${e.review ? '' : ` ระดับ ${e.rank}`}: ${e.quiz}`, e.ok ? 1 : 0, `ตอบ ${e.chose}`] : [...who, 'ผสมสาร', when(e.t), `${e.mix.join(' + ')}`, e.ok ? 1 : 0, e.ok ? `${e.skill} ใส่ ${e.target || 'ไม่มีเป้า'} x${e.mult ?? '-'}` : e.kind]);
   return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }

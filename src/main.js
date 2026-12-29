@@ -6,17 +6,22 @@ import '@fontsource/ibm-plex-sans-thai/latin-400.css';
 import '@fontsource/ibm-plex-sans-thai/thai-600.css';
 import '@fontsource/ibm-plex-sans-thai/latin-600.css';
 import './style.css';
-import { SUBSTANCES, CONDITIONS, SUB, COND, CLASSES, MOLECULES, SKILL, mix, multiplier, sub, equationHTML } from './chem.js';
-import { buildWorld, height, ZONES, WORLD_R } from './world.js';
+import { SUBSTANCES, CONDITIONS, SKILLS, SUB, COND, CLASSES, MOLECULES, SKILL, mix, multiplier, sub, equationHTML } from './chem.js';
+import { buildWorld, flaskGeometry, height, ZONES, WORLD_R } from './world.js';
 import { makeMonster, makePlayer, animatePlayer } from './actors.js';
 import { makeFX } from './fx.js';
 import { save, load, persist, record } from './store.js';
 import { BAG_MAX, RARITY, RANK_POWER, gearTotals, powerScale, cooldownScale, rankOf, rollItem, crystalDrop, itemName } from './gear.js';
 import { CLASS_ZONE, today, makeDaily, progress, allDone, isDone, missionTitle, missionClass, reward } from './missions.js';
+import { NPCS, QUESTS, QUEST, questState, current, nextQuest, accept, advance, turnIn, goalText, goalHint } from './quests.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { loadPeople } from './people.js';
+import { buildTavern, blob } from './tavern.js';
 import { sfx, unlockAudio } from './audio.js';
 import * as ui from './ui.js';
 
 load();
+const title = ui.showTitle();
 const touch = matchMedia('(pointer:coarse)').matches;
 const canvas = document.querySelector('#view'), labels = document.querySelector('#labels');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touch, powerPreference: 'high-performance' });
@@ -24,11 +29,26 @@ let ratio = Math.min(devicePixelRatio, touch ? 1.5 : 1.25);
 renderer.setPixelRatio(ratio);
 renderer.shadowMap.enabled = !touch;
 const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 700);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+let tavern;
+const broke = () => title.fail(); // โหลดไม่ครบให้ลองใหม่ได้ ไม่ค้างที่หน้าแรก
+try {
+  addEventListener('error', broke); addEventListener('unhandledrejection', broke);
+  await Promise.all([loadPeople(), document.fonts.load('600 40px "IBM Plex Sans Thai"', 'แอลเคน C').catch(() => {})]);
+  tavern = await buildTavern();
+} catch (e) { title.fail(); throw e; }
 const world = buildWorld(touch), { scene, colliders } = world, fx = makeFX(scene);
+{
+  const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = tavern.scene.environment = env; scene.environmentIntensity = 0.5; tavern.scene.environmentIntensity = 0.22;
+}
+let here = 'tavern'; // ฉากที่ผู้เล่นอยู่: tavern โรงเตี๊ยม หรือ field ทุ่งรอบสถาบัน
+const indoors = () => here === 'tavern';
 
 // ---------- ผู้เล่น ----------
-const avatar = makePlayer(); scene.add(avatar);
-const P = { pos: new THREE.Vector3(0, 0, 12), hp: 100, max: 100, need: 75, face: Math.PI, speed: 0, shield: 0, hurtAt: -99, lock: 0, dead: 0 };
+let avatar = makePlayer(save.look); tavern.scene.add(avatar);
+const shade = blob(); tavern.scene.add(shade);
+const P = { pos: new THREE.Vector3(tavern.start.x, 0, tavern.start.z), hp: 100, max: 100, need: 75, face: Math.PI, speed: 0, shield: 0, hurtAt: -99, lock: 0, dead: 0 };
 const cooldown = {};
 const sel = { subs: [], cond: null };
 let target = null, time = 0, playing = false, dirty = true;
@@ -70,9 +90,9 @@ function setForm(m, type) {
 const centre = (m) => m.g.position.clone().add(new THREE.Vector3(0, 0.2, 0));
 
 // ---------- ขวดสารให้เก็บ ----------
-const pickups = [], pickGeo = new THREE.OctahedronGeometry(0.42);
+const pickups = [], pickGeo = flaskGeometry().translate(0, -1.2, 0).scale(0.27, 0.27, 0.27);
 function addPickup(x, z, id, n, home) {
-  const s = SUB[id], m = new THREE.Mesh(pickGeo, new THREE.MeshPhongMaterial({ color: s.color, emissive: s.color, emissiveIntensity: 0.55, shininess: 100, flatShading: true }));
+  const s = SUB[id], m = new THREE.Mesh(pickGeo, new THREE.MeshStandardMaterial({ color: s.color, emissive: s.color, emissiveIntensity: 0.35, roughness: 0.12, side: THREE.DoubleSide }));
   m.position.set(x, height(x, z) + 1, z); scene.add(m); pickups.push({ m, id, n, home, off: 0 });
 }
 const usable = () => SUBSTANCES.filter((s) => ui.isUnlocked(s.id));
@@ -104,8 +124,87 @@ const on = {
   },
   cond(id) { sel.cond = sel.cond === id ? null : id; sfx.pick(); dirty = true; },
   clear(i) { if (i < 2) sel.subs.splice(i, 1); else sel.cond = null; dirty = true; },
-  cast, book: () => ui.showBook(panel), bag: () => ui.showBag(panel), quest: () => { checkDay(); ui.showMissions(panel); }, menu: () => ui.showMenu({ refresh() { dirty = true; } }),
+  cast, book: () => ui.showBook(panel), bag: () => ui.showBag(panel), quest: () => { checkDay(); ui.showMissions(panel); }, menu: () => ui.showMenu({ refresh() { dirty = true; }, look: changeLook }), act, home, take,
 };
+function changeLook() {
+  save.look = save.look === 'm' ? 'f' : 'm'; persist(); wearLook();
+}
+function wearLook() {
+  const next = makePlayer(save.look); next.scale.copy(avatar.scale); avatar.parent.add(next); avatar.removeFromParent(); avatar = next; refreshStats();
+}
+
+// ---------- เดินทาง: โรงเตี๊ยม <-> ทุ่ง ----------
+function enter(place, pos, face) {
+  here = place; P.pos.set(pos.x, 0, pos.z); P.face = face; P.speed = 0; cam.yaw = face + Math.PI; cam.pitch = place === 'tavern' ? 0.2 : 0.3; cam.now = 3; target = null; stick.id = null; stick.x = stick.y = 0; keys.clear();
+  (place === 'tavern' ? tavern.scene : scene).add(avatar); avatar.scale.setScalar(place === 'tavern' ? 1 : 1.2);
+  P.pos.y = place === 'tavern' ? 0 : height(P.pos.x, P.pos.z);
+  document.body.classList.toggle('indoors', place === 'tavern'); monsters.forEach((m) => { m.angry = 0; m.el.style.display = 'none'; }); dirty = true;
+}
+const toTavern = (head = 'โรงเตี๊ยมขวดก้นกลม', text = 'ชั้นล่างของปราสาทสถาบัน', done) => ui.journey(head, text, () => enter('tavern', tavern.start, tavern.start.face), done);
+const toCampus = () => ui.journey('ลานสถาบัน', 'เดินไปยังเขตต่าง ๆ รอบปราสาทได้เอง', () => enter('field', { x: 0, z: -20.5 }, 0));
+function toZone(x) {
+  const z = ZONES.find((k) => k.id === x.zone), l = Math.hypot(z.x, z.z), k = (l - z.r * 0.92) / l;
+  ui.journey(z.name, `${x.title}: ${goalText(x)}`, () => enter('field', { x: z.x * k, z: z.z * k }, Math.atan2(z.x, z.z)));
+}
+function home() {
+  if (indoors() || ui.isOpen() || P.dead) return;
+  if (time - P.hurtAt < 4) return ui.toast('ยังมีมอนสเตอร์ไล่อยู่ ถอยออกมาสักครู่แล้วค่อยกลับ', 'bad');
+  toTavern();
+}
+const atGate = () => !indoors() && Math.abs(P.pos.x) < 3 && P.pos.z < -21.8;
+
+// ---------- เควสและ NPC ----------
+function take(id) {
+  const x = QUEST[id];
+  if (accept(save, id)) { record({ quest: x.title, step: 'รับเควส' }); persist(); sfx.found(); }
+  if (save.quest?.id === id) { ui.hush(); tavern.talk(null); speaker = null; toZone(x); }
+}
+function questEvent(e) {
+  const step = advance(save, e), x = current(save); if (!step) return;
+  dirty = true; if (step === 'ready') { record({ quest: x.title, step: 'ทำครบ' }); setTimeout(() => { sfx.found(); ui.toast(`<b>${x.title}</b> ครบแล้ว กลับโรงเตี๊ยมไปหา${NPCS[x.npc].name}`, 'good'); }, 3600); }
+}
+let speaker = null;
+const leave = () => { tavern.talk(null); speaker = null; dirty = true; };
+function act() {
+  if (ui.isOpen()) return;
+  if (atGate()) return toTavern();
+  const s = indoors() && tavern.near(P.pos); if (!s) return;
+  if (s.id === 'board') return ui.showBoard(panel);
+  if (s.id === 'door') return toCampus();
+  P.face = Math.atan2(s.x - P.pos.x, s.z - P.pos.z); speaker = s; tavern.talk(s); chat(s, save.met[s.id] ? null : s.hello); save.met[s.id] = true; persist();
+}
+function chat(npc, text) {
+  const x = current(save), st = x && questState(save, x), mine = x?.npc === npc.id, list = [], back = () => chat(npc);
+  if (mine && st === 'ready') list.push({ label: `ส่งเควส: ${x.title}`, kind: 'gold', act: () => deliver(npc) });
+  if (mine && st === 'active') list.push({ label: `เดินทางไปทำต่อ: ${x.title}`, kind: 'gold', act: () => take(x.id) });
+  if (!x) for (const y of QUESTS) if (y.npc === npc.id && questState(save, y) === 'open') list.push({ label: `รับเควส: ${y.title}`, kind: 'gold', act: () => ui.showQuest(y, panel) });
+  if (npc.id === 'meth') list.push({ label: 'ดูกระดานเควสทั้งหมด', act: () => ui.showBoard(panel) });
+  if (npc.id === 'eth') list.push(Object.keys(save.known).length ? { label: 'ช่วยถามทบทวนหน่อย', act: () => { checkDay(); ui.askReview(panel, null, true); } } : { label: 'หมู่ฟังก์ชันคืออะไร', act: () => chat(npc, 'คือกลุ่มอะตอมในโมเลกุลที่กำหนดว่าสารนั้นทำปฏิกิริยาแบบไหน สารที่มีหมู่ฟังก์ชันเดียวกันจึงมีสมบัติทางเคมีคล้ายกัน ผ้าแขวนหกผืนในห้องนี้คือหกหมู่ที่เจ้าจะได้เจอ') });
+  if (npc.id === 'prop') list.push({ label: 'ดูอุปกรณ์ในกระเป๋า', act: () => ui.showBag(panel) }, { label: 'อัปเกรดสกิล', act: () => ui.showBook(panel) });
+  if (npc.id === 'but') list.push({ label: 'มีร่องรอยปฏิกิริยาใหม่ไหม', act: () => {
+    const l = SKILLS.filter((s) => !save.known[s.id] && s.recipes.some((k) => k.in.every(ui.isUnlocked))), s = l[Math.floor(Math.random() * l.length)];
+    chat(npc, s ? sub(s.hint) : 'ปฏิกิริยาที่เจ้าทำได้ตอนนี้ เจ้าพบครบแล้ว เลเวลสูงขึ้นเมื่อไรค่อยมาถามใหม่');
+  } });
+  const later = !x && QUESTS.find((y) => y.npc === npc.id && questState(save, y) === 'locked');
+  text ||= mine && st === 'ready' ? 'กลับมาแล้วหรือ เล่าให้ฟังหน่อยว่าเจอปฏิกิริยาอะไรมาบ้าง' : mine ? `ยังเหลืออีก ${x.goal.n - save.quest.have} ครั้ง ${sub(goalHint(x, save.known))}`
+    : x ? `เจ้ายังถือเควสของ${NPCS[x.npc].name}อยู่ ทำให้เสร็จก่อนแล้วค่อยมารับของข้า` : list.some((c) => c.kind) ? 'มีงานให้เจ้าทำพอดี สนใจเรื่องไหนเลือกได้เลย' : later ? `งานต่อไปของข้าต้องใช้คนเลเวล ${later.level} ไปฝึกในทุ่งก่อนนะ` : 'งานของข้าเจ้าทำครบแล้ว จะกลับไปฝึกซ้ำที่กระดานเควสก็ได้';
+  ui.talk(npc, text, list, leave);
+}
+function deliver(npc) {
+  const got = turnIn(save); if (!got) return;
+  let item = ''; if (got.item) takeItem(got.item, (text) => { item = text; });
+  record({ quest: got.quest.title, step: got.again ? 'ส่งเควส (ฝึกซ้ำ)' : 'ส่งเควส' }); tavern.nod(npc.id); dirty = true;
+  ui.showTurnIn(got, item, () => { gainXP(got.xp); persist(); chat(npc, 'ขอบใจมาก เก็บรางวัลไว้ให้ดี'); });
+}
+const npcTags = tavern.npcs.map((n) => { const el = document.createElement('div'); el.className = 'tag npc'; el.innerHTML = `<i></i><b>${n.name}</b><small>${n.role}</small>`; labels.append(el); return { n, el, mark: el.firstElementChild }; });
+function drawMarks() {
+  const x = current(save), st = x && questState(save, x);
+  for (const { n, mark } of npcTags) {
+    const m = x?.npc === n.id ? (st === 'ready' ? '?' : '…') : !x && QUESTS.some((y) => y.npc === n.id && questState(save, y) === 'open') ? '!' : '';
+    if (mark.textContent !== m) { mark.textContent = m; mark.className = m === '…' ? 'wait' : ''; }
+  }
+}
+
 // ---------- ภารกิจรายวัน ----------
 function checkDay() {
   if (save.daily?.date === today()) return;
@@ -131,7 +230,7 @@ function mission(event) {
   }
   if (done.length) persist();
 }
-const panel = { mission, refresh() { dirty = true; }, gear() { refreshStats(); dirty = true; } };
+const panel = { mission, take, refresh() { dirty = true; }, gear() { refreshStats(); dirty = true; } };
 ui.buildHUD(on);
 
 function nearest(range, from = P.pos, not) {
@@ -142,7 +241,7 @@ function nearest(range, from = P.pos, not) {
 const inRange = (m) => m && !m.dead && m.pos.distanceTo(P.pos) < 20;
 
 function cast() {
-  if (!playing || ui.isOpen() || P.dead) return;
+  if (!playing || indoors() || ui.isOpen() || P.dead) return;
   const [a, b] = sel.subs, r = mix(a, b, sel.cond);
   if (r.kind === 'incomplete') return ui.toast(r.message);
   if (P.lock > 0) return;
@@ -159,7 +258,7 @@ function cast() {
   const { skill, recipe } = r, mult = t ? multiplier(skill, recipe, t.cls) : null, first = !save.known[skill.id];
   record({ mix: label, ok: true, skill: skill.rxn, target: t && CLASSES[t.cls].name, mult });
   save.known[skill.id] = (save.known[skill.id] || 0) + 1; delete save.practice[skill.id];
-  mission({ type: 'cast', skill: skill.id, cls: t && t.cls, mult });
+  mission({ type: 'cast', skill: skill.id, cls: t && t.cls, mult }); questEvent({ type: 'cast', skill: skill.id, mult });
   const rank = rankOf(save.ranks, skill.id), boost = 1 + RANK_POWER * (rank - 1);
   for (const id of recipe.in) { save.stock[id]--; if (save.stock[id] <= 0) sel.subs = sel.subs.filter((x) => x !== id); }
   cooldown[skill.id] = time + skill.cd * cooldownScale(rank, worn); P.lock = 0.45; dirty = true; sfx.cast();
@@ -172,7 +271,7 @@ function cast() {
   else { ui.toast(`<b>${skill.name}</b> ${equationHTML(skill, recipe)}`, 'good'); fire(); }
   persist();
 }
-const staff = () => P.pos.clone().add(new THREE.Vector3(Math.sin(P.face) * 0.6 + Math.cos(P.face) * 0.4, 2, Math.cos(P.face) * 0.6 - Math.sin(P.face) * 0.4));
+const staff = () => P.pos.clone().add(new THREE.Vector3(Math.sin(P.face) * 0.7 - Math.cos(P.face) * 0.25, 1.65, Math.cos(P.face) * 0.7 + Math.sin(P.face) * 0.25));
 
 function land(t, skill, recipe, share = 1) {
   if (t.dead) return;
@@ -190,7 +289,7 @@ function land(t, skill, recipe, share = 1) {
   if (share === 1 && e === 'chain') { const m = nearest(10, t.pos, t); if (m) fx.shoot(p, () => centre(m), skill.color, () => land(m, skill, recipe, 0.7)); }
 }
 
-const v = new THREE.Vector3();
+const v = new THREE.Vector3(), gaze = new THREE.Vector3(0, 1.5, 0), v2 = new THREE.Vector3(), NOWHERE = { x: 99, z: 99 };
 function screen(pos) { v.copy(pos).project(camera); return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, front: v.z < 1 }; }
 
 function hurt(m, amount, mult = 1, quiet = false) {
@@ -223,7 +322,7 @@ function die(m) {
   if (none) ui.toast(`ได้ผลึก${CLASSES[m.cls].name} ใช้อัปเกรดปฏิกิริยาที่มี${CLASSES[m.cls].name}เป็นสารตั้งต้นในสมุด`, 'good');
   for (let i = 0; i < (m.boss ? 2 : 1); i++) { const item = rollItem(m.boss ? MOLECULES[BOSS_FORMS[Math.floor(Math.random() * 4)]].cls : m.cls, m.lv, m.boss); if (item) addLoot(m.pos.x + i * 2 - 0.5, m.pos.z + 1, item); }
   gainXP(m.boss ? 400 : 18 + 12 * m.lv);
-  if (m.boss) { save.bossDown = true; ui.toast('ล้มไคเมราได้แล้ว! เปิดเมนูเพื่อทำแบบทดสอบหลังเรียน', 'good'); }
+  if (m.boss) { questEvent({ type: 'boss' }); save.bossDown = true; ui.toast('ล้มไคเมราได้แล้ว! เปิดเมนูเพื่อทำแบบทดสอบหลังเรียน', 'good'); }
   persist();
 }
 function gainXP(n) {
@@ -240,8 +339,8 @@ function wound(n) {
   if (P.dead) return;
   n *= 1 - worn.guard / 100;
   if (P.shield > 0) { const a = Math.min(P.shield, n); P.shield -= a; n -= a; }
-  P.hp -= n; P.hurtAt = time; sfx.hurt(); document.body.classList.remove('ouch'); void document.body.offsetWidth; document.body.classList.add('ouch');
-  if (P.hp <= 0) { P.hp = 0; P.dead = 2.5; ui.toast('หมดแรง กำลังกลับไปพักที่ลานน้ำพุ ของที่เก็บไว้ยังอยู่ครบ', 'bad'); }
+  P.hp -= n; P.hurtAt = time; avatar.userData.hit = true; sfx.hurt(); document.body.classList.remove('ouch'); void document.body.offsetWidth; document.body.classList.add('ouch');
+  if (P.hp <= 0) { P.hp = 0; P.dead = 2.5; ui.toast('หมดแรง กำลังกลับไปพักที่โรงเตี๊ยม ของที่เก็บไว้ยังอยู่ครบ', 'bad'); }
 }
 
 // ---------- การควบคุม ----------
@@ -253,13 +352,15 @@ const codeKey = (e) => e.code.startsWith('Key') ? e.code[3].toLowerCase() : e.co
 addEventListener('keydown', (e) => {
   if (!playing || ui.isOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = codeKey(e); unlockAudio();
-  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cast(); }
+  if (e.code === 'Enter' || (indoors() && (e.code === 'KeyE' || e.code === 'Space'))) { e.preventDefault(); if (!e.repeat) act(); }
+  else if (e.code === 'KeyH') home();
+  else if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) cast(); }
   else if (e.code === 'Tab') { e.preventDefault(); target = nearest(20, P.pos, target) || target; }
   else if (e.code === 'KeyB') on.bag();
   else if (e.code === 'KeyM') on.quest();
   else if (e.code === 'KeyJ') on.book();
   else if (e.code === 'Backspace') { sel.subs = []; sel.cond = null; dirty = true; }
-  else if (hot[k] && !e.repeat) hot[k]();
+  else if (!indoors() && hot[k]) { if (!e.repeat) hot[k](); }
   else keys.add(e.code);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -285,7 +386,9 @@ const lift = (e) => {
   if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; stickEl.style.display = 'none'; }
   if (e.pointerId === look.id) {
     look.id = null;
-    if (look.moved < 8) { // แตะเพื่อเลือกเป้า
+    if (look.moved < 8 && indoors()) { // แตะตัว NPC เพื่อคุย
+      const s = tavern.near(P.pos), q = s && screen(new THREE.Vector3(s.x, 1.2, s.z)); if (q?.front && Math.hypot(q.x - e.clientX, q.y - e.clientY) < 130 && playing) act();
+    } else if (look.moved < 8) { // แตะเพื่อเลือกเป้า
       let best = null, bd = 90;
       for (const m of monsters) { if (m.dead) continue; const s = screen(centre(m)), d = Math.hypot(s.x - e.clientX, s.y - e.clientY); if (s.front && d < bd) { bd = d; best = m; } }
       if (best) target = best;
@@ -304,13 +407,14 @@ function movePlayer(dt) {
   let ix = stick.x, iz = stick.y;
   if (keys.has('KeyW') || keys.has('ArrowUp')) iz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) iz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) ix -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
-  const l = Math.hypot(ix, iz), go = Math.min(1, l) * (P.dead ? 0 : 1);
+  const l = Math.hypot(ix, iz), go = Math.min(1, l) * (P.dead ? 0 : 1), fast = indoors() ? 4 : 8.2;
   P.speed += (go - P.speed) * Math.min(1, dt * 12);
   if (l > 0.08 && !P.dead) {
     const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), x = (ix * c + iz * s) / l, z = (iz * c - ix * s) / l;
-    P.pos.x += x * go * 8.2 * dt; P.pos.z += z * go * 8.2 * dt;
+    P.pos.x += x * go * fast * dt; P.pos.z += z * go * fast * dt;
     P.face = turn(P.face, Math.atan2(x, z), dt * 12);
   }
+  if (indoors()) { tavern.collide(P.pos); P.pos.y = 0; return; }
   for (const c of colliders) { const dx = P.pos.x - c.x, dz = P.pos.z - c.z, d = Math.hypot(dx, dz); if (d < c.r && d > 0) { P.pos.x = c.x + (dx / d) * c.r; P.pos.z = c.z + (dz / d) * c.r; } }
   if (P.pos.z < -24.5 && Math.abs(P.pos.x) < 34 && P.pos.z > -52) { // ตัวปราสาท
     if (P.pos.z > -29) P.pos.z = -24.5; else if (P.pos.z < -50) P.pos.z = -52; else P.pos.x = Math.sign(P.pos.x) * 34;
@@ -352,11 +456,28 @@ function tickMonster(m, dt) {
   mesh.scale.set(m.scale * (1 + m.punch * 0.18), m.scale * (1 - m.punch * 0.16), m.scale * (1 + m.punch * 0.18));
 }
 
+const angle = (a) => Math.atan2(a.x - P.pos.x, a.z - P.pos.z);
+function goalInside() {
+  const x = current(save), who = (id) => tavern.npcs.find((n) => n.id === id);
+  if (x) return questState(save, x) === 'ready' ? [`<b>ส่งเควส</b> คุยกับ${NPCS[x.npc].name}`, angle(who(x.npc))] : [`<b>${x.title}</b> (${save.quest.have}/${x.goal.n}) เปิดกระดานเควสเพื่อเดินทางต่อ`, angle(tavern.spots[0])];
+  if (save.bossDown && !save.post) return ['เปิดเมนูแล้วทำแบบทดสอบหลังเรียน', null];
+  const y = nextQuest(save); if (y) return [`คุยกับ<b>${NPCS[y.npc].name}</b> เพื่อรับเควส ${y.title}`, angle(who(y.npc))];
+  const z = QUESTS.find((q) => questState(save, q) === 'locked');
+  return z ? [`ออกไปฝึกในทุ่งให้ถึงเลเวล ${z.level} เพื่อรับเควสถัดไป`, angle(tavern.spots[1])] : ['ผ่านครบทุกเควสแล้ว เลือกฝึกซ้ำได้ที่กระดาน', null];
+}
 function goal() {
+  if (indoors()) return goalInside();
   const q = save.daily?.list[save.daily.track];
   if (q && !isDone(q)) { // ภารกิจที่ผู้เล่นเลือกให้นำทาง
     const z = ZONES.find((x) => x.id === CLASS_ZONE[missionClass(q)]), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z), t = `<b>ภารกิจ</b> ${missionTitle(q)} (${q.have}/${q.n})`;
     return d < z.r + 2 ? [t, null] : [`${t} อีก ${Math.round(d - z.r)} ม.`, Math.atan2(z.x - P.pos.x, z.z - P.pos.z)];
+  }
+  const cq = current(save);
+  if (cq) {
+    if (questState(save, cq) === 'ready') return [`<b>${cq.title}</b> ครบแล้ว กลับโรงเตี๊ยมไปส่ง${NPCS[cq.npc].name}`, Math.atan2(-P.pos.x, -26 - P.pos.z)];
+    const z = ZONES.find((k) => k.id === cq.zone), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z);
+    if (d < z.r + 3) return [!Object.keys(save.known).length && cq.id === 'q1' ? `โพรพีนมีพันธะคู่ C=C ลองผสม ${sub('CH2=CH2')} + ${sub('Br2')} ที่อุณหภูมิห้อง` : `<b>${cq.title}</b> (${save.quest.have}/${cq.goal.n}) ${sub(goalHint(cq, save.known))}`, null];
+    return [`<b>${cq.title}</b> ไปที่${z.name} อีก ${Math.round(d - z.r)} ม.`, angle(z)];
   }
   if (save.bossDown) return save.post ? ['ฝึกต่อได้ตามใจ หรือตามหาปฏิกิริยาที่ยังขาดในสมุด', null] : ['เปิดเมนูแล้วทำแบบทดสอบหลังเรียน', null];
   const z = [...ZONES].reverse().find((s) => s.level <= save.level), d = Math.hypot(P.pos.x - z.x, P.pos.z - z.z);
@@ -374,12 +495,11 @@ function tick(now) {
   const run = playing && !ui.isOpen();
   if (run) {
     time += dt; P.lock = Math.max(0, P.lock - dt); movePlayer(dt);
-    if (P.dead) { P.dead -= dt; if (P.dead <= 0) { P.dead = 0; P.pos.set(0, 0, 12); P.hp = P.max; monsters.forEach((m) => (m.angry = 0)); } }
+    if (P.dead) { P.dead -= dt; if (P.dead <= 0) { P.dead = 0; P.hp = P.max; toTavern('หมดแรงกลางทาง', 'มีคนพาเจ้ากลับมาพักที่โรงเตี๊ยม'); } }
     if (time - P.hurtAt > 5) P.hp = Math.min(P.max, P.hp + P.max * 0.06 * dt);
-    monsters.forEach((m) => tickMonster(m, dt));
-    if (!inRange(target)) target = nearest(16);
+    if (!indoors()) { monsters.forEach((m) => tickMonster(m, dt)); if (!inRange(target)) target = nearest(16); }
     regen += dt; if (regen > 7) { regen = 0; for (const s of usable()) if (save.stock[s.id] < 5) { save.stock[s.id]++; dirty = true; } }
-    for (let i = pickups.length - 1; i >= 0; i--) {
+    if (!indoors()) for (let i = pickups.length - 1; i >= 0; i--) {
       const p = pickups[i];
       if (p.off > 0) { p.off -= dt; if (p.off <= 0) { p.id = randomSub(); p.m.material.color.set(SUB[p.id].color); p.m.material.emissive.set(SUB[p.id].color); p.m.visible = true; } continue; }
       p.m.rotation.y = time * 1.5; p.m.position.y = height(p.m.position.x, p.m.position.z) + 1 + Math.sin(time * 2 + i) * 0.18;
@@ -394,29 +514,40 @@ function tick(now) {
     // ภาพช้าเกินไปให้ลดความละเอียดเอง
     slowT = raw > 0.034 ? slowT + raw : Math.max(0, slowT - raw * 0.5);
     if (slowT > 3 && ratio > 0.7) { slowT = 0; ratio = Math.max(0.7, ratio * 0.82); renderer.setPixelRatio(ratio); resize(); }
-  } else if (!playing) { time += dt; cam.yaw = Math.sin(time * 0.08) * 0.35; monsters.forEach((m) => tickMonster(m, dt)); }
+  } else { time += dt; P.speed = 0; }
   fx.update(dt);
 
-  avatar.position.copy(P.pos); avatar.rotation.y = P.face; avatar.visible = playing;
-  avatar.userData.cast = Math.max(0, avatar.userData.cast - dt * 3); animatePlayer(avatar, time, P.speed);
+  avatar.position.copy(P.pos); avatar.rotation.y = P.face; avatar.visible = playing; shade.visible = playing; shade.position.set(P.pos.x, 0.045, P.pos.z);
+  animatePlayer(avatar, time, dt, { pace: P.speed * (indoors() ? 4 : 6.8), alert: !!target, dead: P.dead > 0 }); avatar.userData.cast = Math.max(0, avatar.userData.cast - dt * 3);
   const orbs = [SUB[sel.subs[0]], SUB[sel.subs[1]], COND[sel.cond]];
-  avatar.userData.orbs.forEach((o, i) => { o.visible = !!orbs[i]; if (orbs[i]) { o.material.color.set(orbs[i].color); o.material.emissive.set(orbs[i].color); } });
+  avatar.userData.orbs.forEach((o, i) => { o.visible = !!orbs[i] && !indoors(); if (orbs[i]) { o.material.color.set(orbs[i].color); o.material.emissive.set(orbs[i].color); } });
 
-  let dist = playing ? cam.dist : 21; const pitch = playing ? cam.pitch : 0.1, hx = P.pos.x, hy = P.pos.y + (playing ? 2 : 7), hz = P.pos.z;
-  if (playing) { // ดึงกล้องเข้ามาเมื่อมีต้นไม้บัง
-    const cy = Math.cos(pitch);
-    for (let d = 3; d < dist; d += 0.5) if (world.blocked(hx + Math.sin(cam.yaw) * cy * d, hy + Math.sin(pitch) * d, hz + Math.cos(cam.yaw) * cy * d)) dist = d - 0.5;
+  const inside = indoors(), stage = inside ? tavern.scene : scene, blocked = inside ? tavern.blocked : world.blocked;
+  if (!playing) { // ภาพหลังหน้าแรก: มองเข้าไปในโรงเตี๊ยม
+    camera.position.set(Math.sin(time * 0.11) * 1.6, 2.35, 7.7); camera.lookAt(Math.sin(time * 0.11) * -0.8, 2.1, -6);
+  } else if (speaker) { // เข้าใกล้คนที่คุยด้วย
+    const n = speaker.pos, f = Math.atan2(P.pos.x - n.x, P.pos.z - n.z), tall = innerHeight > innerWidth, d = tall ? 2.5 : 1.75, side = tall ? 0 : 0.5;
+    v.set(n.x + Math.sin(f) * d + Math.cos(f) * side, 1.62, n.z + Math.cos(f) * d - Math.sin(f) * side); camera.position.lerp(v, Math.min(1, dt * 7));
+    gaze.lerp(v.set(n.x + Math.cos(f) * side * 0.9, tall ? 1.12 : 1.42, n.z - Math.sin(f) * side * 0.9), Math.min(1, dt * 7)); camera.lookAt(gaze); avatar.visible = false;
+  } else {
+    const pitch = cam.pitch, hx = P.pos.x, hy = P.pos.y + (inside ? 1.45 : 1.95), hz = P.pos.z, cy = Math.cos(pitch); let dist = inside ? Math.min(cam.dist * 0.52, 5.2) : cam.dist;
+    for (let d = inside ? 0.6 : 1.5; d < dist; d += inside ? 0.2 : 0.5) if (blocked(hx + Math.sin(cam.yaw) * cy * d, hy + Math.sin(pitch) * d, hz + Math.cos(cam.yaw) * cy * d)) dist = d - (inside ? 0.2 : 0.5);
     cam.now = cam.now + (dist - cam.now) * Math.min(1, dt * (dist < cam.now ? 14 : 3)); dist = cam.now;
+    camera.position.set(hx + Math.sin(cam.yaw) * cy * dist, hy + Math.sin(pitch) * dist, hz + Math.cos(cam.yaw) * cy * dist);
+    if (!inside) camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6);
+    camera.lookAt(gaze.set(hx, hy, hz)); if (inside && dist < 0.9) avatar.visible = false;
   }
-  camera.position.set(hx + Math.sin(cam.yaw) * Math.cos(pitch) * dist, hy + Math.sin(pitch) * dist, hz + Math.cos(cam.yaw) * Math.cos(pitch) * dist);
-  camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 0.6);
-  camera.lookAt(hx, hy, hz); camera.updateMatrixWorld();
-  world.update(time, P.pos);
+  camera.updateMatrixWorld();
+  if (inside) tavern.update(time, dt, playing ? P.pos : NOWHERE, camera); else world.update(time, P.pos, dt);
   ring.visible = playing && !!target;
   if (target) { ring.position.set(target.pos.x, height(target.pos.x, target.pos.z) + 0.15, target.pos.z); ring.rotation.y = time; ring.scale.setScalar(target.boss ? 2.6 : 1); }
 
   if (playing) {
-    for (const m of monsters) {
+    for (const { n, el } of npcTags) {
+      const d = inside && !speaker && Math.hypot(n.x - P.pos.x, n.z - P.pos.z), s = d !== false && screen(v2.set(n.x, 2.05, n.z)), show = s && s.front && s.x > -60 && s.x < innerWidth + 60;
+      el.style.display = show ? '' : 'none'; if (show) el.style.transform = `translate(${s.x}px,${Math.max(s.y, 120)}px) translate(-50%,-100%)`;
+    }
+    if (!inside) for (const m of monsters) {
       if (m.dead) continue;
       const near = m.pos.distanceTo(P.pos) < (m.boss ? 45 : 26), s = near && screen(centre(m).add(new THREE.Vector3(0, 1.35 * m.scale, 0)));
       const show = near && s.front && s.x > -80 && s.x < innerWidth + 80;
@@ -428,19 +559,21 @@ function tick(now) {
       benchT = 0.1; dirty = false;
       const r = mix(...[sel.subs[0], sel.subs[1], sel.cond]), known = r.ok && save.known[r.skill.id];
       ui.drawBench(sel, known ? r.skill.name : '', r.ok ? Math.max(0, (cooldown[r.skill.id] || 0) - time) : 0);
-      ui.drawStatus(P); ui.drawBadges();
+      ui.drawStatus(P); ui.drawBadges(); drawMarks();
+      const s = !speaker && (atGate() ? { id: 'gate' } : inside && tavern.near(P.pos)); ui.setAct(!s ? '' : s.id === 'gate' ? 'เข้าโรงเตี๊ยม' : s.id === 'board' ? 'อ่านกระดานเควส' : s.id === 'door' ? 'ออกไปลานสถาบัน' : `คุยกับ${s.name}`);
       const [text, to] = goal(); ui.setGoal(text, to == null ? null : cam.yaw - to + Math.PI);
     }
   }
-  renderer.render(scene, camera);
+  renderer.render(stage, camera);
 }
-function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.fov = innerWidth < innerHeight ? 74 : 58; camera.updateProjectionMatrix(); }
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.fov = innerWidth < innerHeight ? 74 : 58; camera.updateProjectionMatrix(); tavern.size(innerHeight * ratio); }
 addEventListener('resize', resize); resize();
 addEventListener('pagehide', persist);
 requestAnimationFrame(frame);
 
-ui.showTitle(() => { playing = true; cam.yaw = 0; document.body.classList.add('playing'); dirty = true; checkDay(); });
+removeEventListener('error', broke); removeEventListener('unhandledrejection', broke);
+title.ready(() => { wearLook(); enter('tavern', tavern.start, tavern.start.face); playing = true; document.body.classList.add('playing'); checkDay(); });
 
 // run(วินาที) เดินเวลาเกมเองทีละ 1/30 วินาที ใช้ทดสอบตอนหน้าต่างไม่ได้แสดงอยู่
-if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P,monsters, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer, takeItem, addLoot, pickups, worn: () => worn, cooldown, panel, checkDay, time: () => time };
+if (import.meta.env.DEV) window.__game = { run(s) { for (let i = 0; i < s * 30; i++) tick(last + 33.3); last = performance.now(); }, P, monsters, tavern, enter, toZone, toTavern, act, take, avatar: () => avatar, here: () => here, scene, camera, chat, deliver, die, questEvent, save, sel, on, cam, cast, target: () => target, hurt, SKILL, renderer, takeItem, addLoot, pickups, worn: () => worn, cooldown, panel, checkDay, time: () => time };
 if (import.meta.env.PROD && location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
